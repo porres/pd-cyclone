@@ -37,6 +37,8 @@ typedef struct _mtrack{
     float          tr_tempo;
     float          tr_sel_start;
     float          tr_sel_end;
+    float          tr_playat;     // pending one-shot start (0..1), < 0 = none
+    float          tr_runstart;   // start position latched for the current run
     float          tr_length;
     double         tr_clockdelay;
     double         tr_prevtime;
@@ -73,6 +75,18 @@ static void mtrack_donext(t_mtrack *tp){
  if(tp->tr_ixnext == 0 && !tp->tr_atdelta){  // start of track (play or step): reset selection clock
      tp->tr_trackdur = mtrack_getduration(tp);
      tp->tr_playtime = 0.;
+     {
+         int nn = binbuf_getnatom(tp->tr_binbuf);
+         t_atom *v = (nn > 0) ? binbuf_getvec(tp->tr_binbuf) : 0;
+         double lead = (v && v->a_type == A_FLOAT && v->a_w.w_float > 0.)
+                       ? v->a_w.w_float : 0.;
+         double dur = tp->tr_length > 0. ? tp->tr_length : tp->tr_trackdur;
+         double span = dur - lead;
+         tp->tr_runstart = tp->tr_playat >= 0.
+             ? (double)tp->tr_playat * dur
+             : lead + (double)tp->tr_sel_start * span;
+     }
+     tp->tr_playat = -1.;
  }
  while(1){
      int natoms = binbuf_getnatom(tp->tr_binbuf);
@@ -96,7 +110,7 @@ static void mtrack_donext(t_mtrack *tp){
          double lead = (at0->a_type == A_FLOAT && at0->a_w.w_float > 0.) ? at0->a_w.w_float : 0.;
          double dur = tp->tr_length > 0. ? tp->tr_length : tp->tr_trackdur;
          double span = dur - lead;
-         double selstart = tp->tr_sel_start > 0. ? lead + tp->tr_sel_start * span : 0.;
+         double selstart = tp->tr_runstart;
          double selend = lead + tp->tr_sel_end * span;
          int first = (tp->tr_playtime < selstart);  // first event inside the selection
          if((tp->tr_sel_end < 1. || tp->tr_length > 0.) && newtime > selend)
@@ -371,6 +385,37 @@ static double mtrack_getduration(t_mtrack *tp){
         ap++;
     }
     return(total);
+}
+
+/* dump: print each block's absolute time and payload.  Debug helper. */
+static void mtrack_dump(t_mtrack *tp){
+    int natoms = binbuf_getnatom(tp->tr_binbuf);
+    t_atom *vec = binbuf_getvec(tp->tr_binbuf);
+    double abstime = 0.;
+    int i = 0, block = 0;
+    while(i < natoms){
+        int s, e, j;
+        while(i < natoms && vec[i].a_type == A_SEMI)
+            i++;
+        if(i >= natoms)
+            break;
+        s = i;
+        e = s + 1;
+        while(e < natoms && vec[e].a_type != A_SEMI)
+            e++;
+        if(vec[s].a_type == A_FLOAT && vec[s].a_w.w_float > 0.)
+            abstime += vec[s].a_w.w_float;
+        startpost("[mtr %d] block %d: t=%g  ", tp->tr_id, block, abstime);
+        for(j = s + 1; j < e; j++){
+            if(vec[j].a_type == A_FLOAT)
+                startpost("%g ", vec[j].a_w.w_float);
+            else if(vec[j].a_type == A_SYMBOL)
+                startpost("%s ", vec[j].a_w.w_symbol->s_name);
+        }
+        post("");
+        block++;
+        i = e + 1;
+    }
 }
 
 static void mtrack_setmode(t_mtrack *tp, int newmode){
@@ -653,6 +698,16 @@ static void mtrack_selection(t_mtrack *tp, t_floatarg f1, t_floatarg f2){
     tp->tr_sel_end = end;
 }
 
+static void mtrack_playat(t_mtrack *tp, t_floatarg f){
+    tp->tr_playat = f < 0 ? 0 : f > 1 ? 1 : f;  // one-shot: tr_sel_start/end untouched
+    mtrack_play(tp);
+}
+
+static void mtrack_playatms(t_mtrack *tp, t_floatarg f){
+    double dur = tp->tr_length > 0. ? tp->tr_length : mtrack_getduration(tp);
+    mtrack_playat(tp, dur > 0. ? (t_floatarg)(f / dur) : 0.);
+}
+
 static void mtrack_length(t_mtrack *tp, t_floatarg f){
     tp->tr_length = f > 0 ? f : 0;
 }
@@ -915,6 +970,20 @@ static void mtr_selection(t_mtr *x, t_floatarg f1, t_floatarg f2){
         mtrack_selection(*tpp++, f1, f2);
 }
 
+static void mtr_playat(t_mtr *x, t_floatarg f){
+    int ntracks = x->x_ntracks;
+    t_mtrack **tpp = x->x_tracks;
+    while(ntracks--)
+        mtrack_playat(*tpp++, f);
+}
+
+static void mtr_playatms(t_mtr *x, t_floatarg f){
+    int ntracks = x->x_ntracks;
+    t_mtrack **tpp = x->x_tracks;
+    while(ntracks--)
+        mtrack_playatms(*tpp++, f);
+}
+
 static void mtr_length(t_mtr *x, t_floatarg f){
     int ntracks = x->x_ntracks;
     t_mtrack **tpp = x->x_tracks;
@@ -992,7 +1061,7 @@ static void mtr_doread(t_mtr *x, t_mtrack *target, t_symbol *fname){
         {
             if (!strncmp(line, "end;", 4))
             {
-            post("ok");
+//            post("ok");
             tp = 0;
             }
             else
@@ -1019,7 +1088,7 @@ static void mtr_doread(t_mtr *x, t_mtrack *target, t_symbol *fname){
         else if (!strncmp(line, "track ", 6))
         {
             int id = strtol(line + 6, 0, 10);
-            startpost("Track %d... ", id);
+            startpost("[mtr]: Track %d", id);
             if (id < 1 || id > x->x_ntracks)
             post("no such track");  /* LATER rethink */
             else if (target)
@@ -1096,7 +1165,7 @@ static int mtr_writetrack(t_mtr *x, t_mtrack *tp, FILE *fp){
         if(bp > sbuf && fwrite(sbuf, bp - sbuf, 1, fp) < 1)
             return(1);
         fputs("end;\n", fp);
-        post("Track %d done", tp->tr_id);  /* CHECKED (0-based: not emulated) */
+//        post("Track %d done", tp->tr_id);  /* CHECKED (0-based: not emulated) */
     }
     return(0);
 }
@@ -1249,7 +1318,7 @@ static void *mtr_new(t_symbol *s, int ac, t_atom *av){
             x->x_tracks = tracks;
             x->x_speed = 1;
             x->x_embed = 0;
-            for(id = 1; id <= ntracks; id++, tracks++){  /* CHECKED 1-based */
+            for(id = 1; id <= ntracks; id++, tracks++){  // CHECKED 1-based
                 t_mtrack *tp = *tracks;
                 inlet_new((t_object *)x, (t_pd *)tp, 0, 0);
                 tp->tr_trackout = outlet_new((t_object *)x, &s_);
@@ -1263,6 +1332,8 @@ static void *mtr_new(t_symbol *s, int ac, t_atom *av){
                 tp->tr_loop = 0;
                 tp->tr_sel_start = 0.;
                 tp->tr_sel_end = 1.;
+                tp->tr_playat = -1.;
+                tp->tr_runstart = 0.;
                 tp->tr_length = 0.;
                 tp->tr_restarted = 0;
                 tp->tr_atdelta = 0;
@@ -1346,10 +1417,13 @@ CYCLONE_OBJ_API void mtr_setup(void){
     class_addmethod(mtrack_class, (t_method)mtrack_trackspeed, gensym("trackspeed"), A_FLOAT, 0);
     class_addmethod(mtrack_class, (t_method)mtrack_loop, gensym("loop"), A_FLOAT, 0);
     class_addmethod(mtrack_class, (t_method)mtrack_selection, gensym("selection"), A_FLOAT, A_FLOAT, 0);
+//    class_addmethod(mtrack_class, (t_method)mtrack_playat, gensym("playat"), A_FLOAT, 0);
+    class_addmethod(mtrack_class, (t_method)mtrack_playatms, gensym("playatms"), A_FLOAT, 0);
     class_addmethod(mtrack_class, (t_method)mtrack_length, gensym("length"), A_FLOAT, 0);
     class_addmethod(mtrack_class, (t_method)mtrack_deleteeventat, gensym("deleteeventat"), A_GIMME, 0);
     class_addmethod(mtrack_class, (t_method)mtrack_cleareventat, gensym("cleareventat"), A_GIMME, 0);
     class_addmethod(mtrack_class, (t_method)mtrack_addevent, gensym("addevent"), A_GIMME, 0);
+    class_addmethod(mtrack_class, (t_method)mtrack_dump, gensym("debug"), 0);
     mtr_class = class_new(gensym("mtr"), (t_newmethod)mtr_new,
         (t_method)mtr_free, sizeof(t_mtr), 0, A_GIMME, 0);
     class_addmethod(mtr_class, (t_method)mtr_speed, gensym("speed"), A_FLOAT, 0);
@@ -1369,6 +1443,8 @@ CYCLONE_OBJ_API void mtr_setup(void){
     class_addmethod(mtr_class, (t_method)mtr_read, gensym("read"), A_DEFSYM, 0);
     class_addmethod(mtr_class, (t_method)mtr_write, gensym("write"), A_DEFSYM, 0);
     class_addmethod(mtr_class, (t_method)mtr_selection, gensym("selection"), A_FLOAT, A_FLOAT, 0);
+//    class_addmethod(mtr_class, (t_method)mtr_playat, gensym("playat"), A_FLOAT, 0);
+    class_addmethod(mtr_class, (t_method)mtr_playatms, gensym("playatms"), A_FLOAT, 0);
     class_addmethod(mtr_class, (t_method)mtr_length, gensym("length"), A_FLOAT, 0);
     class_addmethod(mtr_class, (t_method)mtr_embtrack, gensym("_track"), A_GIMME, 0);
     file_setup(mtr_class, 1);
