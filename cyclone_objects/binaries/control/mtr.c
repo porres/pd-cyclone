@@ -59,6 +59,7 @@ typedef struct _mtr{
     int        x_embed;
     int        x_loop;
     t_float    x_speed;
+    double     x_maxdur;
     t_mtrack **x_tracks;
     t_file    *x_filehandle;
 }t_mtr;
@@ -67,7 +68,21 @@ static t_class *mtrack_class;
 static t_class *mtr_class;
 
 static void mtrack_play(t_mtrack *tp);
+static void mtrack_playatms(t_mtrack *tp, t_floatarg f);
 static double mtrack_getduration(t_mtrack *tp);
+
+static void mtr_updatemaxdur(t_mtr *x){
+    double maxdur = 0.;
+    for(int i = 0; i < x->x_ntracks; i++){
+        t_mtrack *tp = x->x_tracks[i];
+        if(!tp)
+            continue;
+        double d = tp->tr_length > 0. ? tp->tr_length : mtrack_getduration(tp);
+        if(d > maxdur)
+            maxdur = d;
+    }
+    x->x_maxdur = maxdur;
+}
 
 static void mtrack_donext(t_mtrack *tp){
  if(tp->tr_ixnext < 0)
@@ -698,14 +713,19 @@ static void mtrack_selection(t_mtrack *tp, t_floatarg f1, t_floatarg f2){
     tp->tr_sel_end = end;
 }
 
-static void mtrack_playat(t_mtrack *tp, t_floatarg f){
-    tp->tr_playat = f < 0 ? 0 : f > 1 ? 1 : f;  // one-shot: tr_sel_start/end untouched
+static void mtrack_playatms(t_mtrack *tp, t_floatarg f){
+    double dur = tp->tr_length > 0. ? tp->tr_length : mtrack_getduration(tp);
+//    post("dur = %f", dur);
+    float frac = dur > 0. ? (t_floatarg)(f / dur) : 0.;
+//    post("frac = %f", frac);
+    tp->tr_playat = frac < 0 ? 0 : frac > 1 ? 1 : frac;  // one-shot: tr_sel_start/end untouched
     mtrack_play(tp);
 }
 
-static void mtrack_playatms(t_mtrack *tp, t_floatarg f){
-    double dur = tp->tr_length > 0. ? tp->tr_length : mtrack_getduration(tp);
-    mtrack_playat(tp, dur > 0. ? (t_floatarg)(f / dur) : 0.);
+// playat is proportional to the whole [mtr] duration (max across tracks)
+static void mtrack_playat(t_mtrack *tp, t_floatarg f){
+    f = f < 0 ? 0 : f > 1 ? 1 : f;
+    mtrack_playatms(tp, (t_floatarg)(f * tp->tr_owner->x_maxdur));
 }
 
 static void mtrack_length(t_mtrack *tp, t_floatarg f){
@@ -780,6 +800,7 @@ static void mtrack_editeventat(t_mtrack *tp, int ac, t_atom *av, int clearonly){
             mtrack_setmode(tp, MTR_STEPMODE);  // stop: playback state is stale after the edit
         tp->tr_atdelta = 0;
         tp->tr_ixnext = 0;  // binbuf was rewritten; restart from the top
+        mtr_updatemaxdur(tp->tr_owner);
     }
     binbuf_free(tmp);
 }
@@ -881,16 +902,15 @@ static void mtrack_addevent(t_mtrack *tp, t_symbol *s, int ac, t_atom *av){
         mtrack_setmode(tp, MTR_STEPMODE);  // stop: playback state is stale after the edit
     tp->tr_atdelta = 0;
     tp->tr_ixnext = 0;  // binbuf was rewritten; restart from the top
+    mtr_updatemaxdur(tp->tr_owner);
     binbuf_free(tmp);
 }
 
 static void mtr_calltracks(t_mtr *x, t_mtrackfn fn, t_symbol *s, int ac, t_atom *av){
-    s = NULL;
+    (void)s;
     int ntracks = x->x_ntracks;
     t_mtrack **tpp = x->x_tracks;
-    if(ac){
-        /* FIXME: CHECKED tracks called in the order of being mentioned
-       (without duplicates) */
+    if(ac){ // FIXME: CHECKED tracks called in the order of being mentioned (without duplicates)
         while(ntracks--)
             (*tpp++)->tr_listed = 0;
         while(ac--){ // CHECKED silently ignoring out-of-bounds and non-ints
@@ -927,6 +947,7 @@ static void mtr_stop(t_mtr *x, t_symbol *s, int ac, t_atom *av){
 
 static void mtr_definelengthandstop(t_mtr *x, t_symbol *s, int ac, t_atom *av){
     mtr_calltracks(x, mtrack_definelengthandstop, s, ac, av);
+    mtr_updatemaxdur(x);
 }
 
 static void mtr_next(t_mtr *x, t_symbol *s, int ac, t_atom *av){
@@ -947,6 +968,7 @@ static void mtr_unmute(t_mtr *x, t_symbol *s, int ac, t_atom *av){
 
 static void mtr_clear(t_mtr *x, t_symbol *s, int ac, t_atom *av){
     mtr_calltracks(x, mtrack_clear, s, ac, av);
+    mtr_updatemaxdur(x);
 }
 
 static void mtr_trackspeed(t_mtr *x, t_floatarg f){
@@ -989,6 +1011,7 @@ static void mtr_length(t_mtr *x, t_floatarg f){
     t_mtrack **tpp = x->x_tracks;
     while(ntracks--)
         mtrack_length(*tpp++, f);
+    mtr_updatemaxdur(x);
 }
 
 static void mtr_delay(t_mtr *x, t_floatarg f){
@@ -1088,7 +1111,7 @@ static void mtr_doread(t_mtr *x, t_mtrack *target, t_symbol *fname){
         else if (!strncmp(line, "track ", 6))
         {
             int id = strtol(line + 6, 0, 10);
-            startpost("[mtr]: Track %d", id);
+            startpost("[mtr]: Track %d ", id);
             if (id < 1 || id > x->x_ntracks)
             post("no such track");  /* LATER rethink */
             else if (target)
@@ -1102,11 +1125,13 @@ static void mtr_doread(t_mtr *x, t_mtrack *target, t_symbol *fname){
             {
             binbuf_clear(tp->tr_binbuf);
             }
+//            post("\n");  /* LATER rethink */
         }
         }
     }
     fclose(fp);
     binbuf_free(bb);
+    mtr_updatemaxdur(x);
     }
     else{
         /* CHECKED no complaint, open dialog not presented... */
@@ -1242,6 +1267,7 @@ static void mtr_embtrack(t_mtr *x, t_symbol *s, int ac, t_atom *av){
     if(tp && tp->tr_id == id){
         binbuf_clear(tp->tr_binbuf);
         binbuf_restore(tp->tr_binbuf, ac, av);
+        mtr_updatemaxdur(x);
     }
     
 }
@@ -1318,6 +1344,7 @@ static void *mtr_new(t_symbol *s, int ac, t_atom *av){
             x->x_tracks = tracks;
             x->x_speed = 1;
             x->x_embed = 0;
+            x->x_maxdur = 0.;
             for(id = 1; id <= ntracks; id++, tracks++){  // CHECKED 1-based
                 t_mtrack *tp = *tracks;
                 inlet_new((t_object *)x, (t_pd *)tp, 0, 0);
@@ -1342,6 +1369,7 @@ static void *mtr_new(t_symbol *s, int ac, t_atom *av){
                 tp->tr_clockdelay = 0.;
                 tp->tr_prevtime = 0.;
             }
+            mtr_updatemaxdur(x);
         }
     }
     while(ac){
@@ -1402,7 +1430,6 @@ CYCLONE_OBJ_API void mtr_setup(void){
     class_addanything(mtrack_class, mtrack_anything);
     class_addlist(mtrack_class, mtrack_list);
     class_addmethod(mtrack_class, (t_method)mtrack_record, gensym("record"), 0);
-    class_addmethod(mtrack_class, (t_method)mtrack_play, gensym("play"), 0);
     class_addmethod(mtrack_class, (t_method)mtrack_stop, gensym("stop"), 0);
     class_addmethod(mtrack_class, (t_method)mtrack_definelengthandstop, gensym("definelengthandstop"), 0);
     class_addmethod(mtrack_class, (t_method)mtrack_next, gensym("next"), 0);
@@ -1417,7 +1444,8 @@ CYCLONE_OBJ_API void mtr_setup(void){
     class_addmethod(mtrack_class, (t_method)mtrack_trackspeed, gensym("trackspeed"), A_FLOAT, 0);
     class_addmethod(mtrack_class, (t_method)mtrack_loop, gensym("loop"), A_FLOAT, 0);
     class_addmethod(mtrack_class, (t_method)mtrack_selection, gensym("selection"), A_FLOAT, A_FLOAT, 0);
-//    class_addmethod(mtrack_class, (t_method)mtrack_playat, gensym("playat"), A_FLOAT, 0);
+    class_addmethod(mtrack_class, (t_method)mtrack_play, gensym("play"), 0);
+    class_addmethod(mtrack_class, (t_method)mtrack_playat, gensym("playat"), A_FLOAT, 0);
     class_addmethod(mtrack_class, (t_method)mtrack_playatms, gensym("playatms"), A_FLOAT, 0);
     class_addmethod(mtrack_class, (t_method)mtrack_length, gensym("length"), A_FLOAT, 0);
     class_addmethod(mtrack_class, (t_method)mtrack_deleteeventat, gensym("deleteeventat"), A_GIMME, 0);
@@ -1430,7 +1458,6 @@ CYCLONE_OBJ_API void mtr_setup(void){
     class_addmethod(mtr_class, (t_method)mtr_embed, gensym("embed"), A_FLOAT, 0);
     class_addmethod(mtr_class, (t_method)mtr_loop, gensym("loop"), A_FLOAT, 0);
     class_addmethod(mtr_class, (t_method)mtr_record, gensym("record"), A_GIMME, 0);
-    class_addmethod(mtr_class, (t_method)mtr_play, gensym("play"), A_GIMME, 0);
     class_addmethod(mtr_class, (t_method)mtr_stop, gensym("stop"), A_GIMME, 0);
     class_addmethod(mtr_class, (t_method)mtr_definelengthandstop, gensym("definelengthandstop"), A_GIMME, 0);
     class_addmethod(mtr_class, (t_method)mtr_next, gensym("next"), A_GIMME, 0);
@@ -1443,7 +1470,8 @@ CYCLONE_OBJ_API void mtr_setup(void){
     class_addmethod(mtr_class, (t_method)mtr_read, gensym("read"), A_DEFSYM, 0);
     class_addmethod(mtr_class, (t_method)mtr_write, gensym("write"), A_DEFSYM, 0);
     class_addmethod(mtr_class, (t_method)mtr_selection, gensym("selection"), A_FLOAT, A_FLOAT, 0);
-//    class_addmethod(mtr_class, (t_method)mtr_playat, gensym("playat"), A_FLOAT, 0);
+    class_addmethod(mtr_class, (t_method)mtr_play, gensym("play"), A_GIMME, 0);
+    class_addmethod(mtr_class, (t_method)mtr_playat, gensym("playat"), A_FLOAT, 0);
     class_addmethod(mtr_class, (t_method)mtr_playatms, gensym("playatms"), A_FLOAT, 0);
     class_addmethod(mtr_class, (t_method)mtr_length, gensym("length"), A_FLOAT, 0);
     class_addmethod(mtr_class, (t_method)mtr_embtrack, gensym("_track"), A_GIMME, 0);
