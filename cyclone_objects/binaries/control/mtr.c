@@ -99,7 +99,7 @@ static void mtrack_donext(t_mtrack *tp){
          double span = dur - lead;
          tp->tr_runstart = tp->tr_playat >= 0.
              ? (double)tp->tr_playat * dur
-             : lead + (double)tp->tr_sel_start * span;
+             : (tp->tr_sel_start > 0. ? lead + (double)tp->tr_sel_start * span : 0.);
      }
      tp->tr_playat = -1.;
  }
