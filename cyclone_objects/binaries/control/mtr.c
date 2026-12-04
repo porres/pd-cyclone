@@ -196,10 +196,15 @@ endoftrack:
  tp->tr_atdelta = 0;
  tp->tr_prevtime = 0.;
  if(tp->tr_loop){  // loop: restart from the next tick instead of recursing into mtrack_play
+     double wait = 1.;
+     if(tp->tr_length > 0. && tp->tr_playtime < tp->tr_length){
+         double remaining = tp->tr_length - tp->tr_playtime;
+         wait = remaining * tp->tr_owner->x_speed * tp->tr_tempo;
+     }
      tp->tr_ixnext = 0;
      tp->tr_playtime = 0.;
      tp->tr_mode = MTR_PLAYMODE;
-     clock_delay(tp->tr_clock, tp->tr_clockdelay = 1.);  // nonzero: let Pd advance a tick before retriggering
+     clock_delay(tp->tr_clock, tp->tr_clockdelay = wait);
  }
  else
      tp->tr_mode = MTR_STEPMODE;
