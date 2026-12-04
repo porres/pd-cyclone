@@ -681,7 +681,21 @@ static void mtr_speed(t_mtr *x, t_floatarg f){
         f = 1e-20;
     else if(f > 1e20)
         f = 1e20;
-    x->x_speed = 1. / f;
+    double new_speed = 1. / f;
+    double ratio = new_speed / x->x_speed;
+    for(int i = 0; i < x->x_ntracks; i++){
+        t_mtrack *tp = x->x_tracks[i];
+        if(tp->tr_mode == MTR_PLAYMODE && tp->tr_prevtime > 0.){
+            double remaining = tp->tr_clockdelay
+                - clock_gettimesince(tp->tr_prevtime);
+            if(remaining < 0.)
+                remaining = 0.;
+            tp->tr_clockdelay = remaining * ratio;
+            clock_delay(tp->tr_clock, tp->tr_clockdelay);
+            tp->tr_prevtime = clock_getlogicaltime();
+        }
+    }
+    x->x_speed = new_speed;
 }
 
 static void mtrack_trackspeed(t_mtrack *tp, t_floatarg f){

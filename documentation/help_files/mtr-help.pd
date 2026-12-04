@@ -320,11 +320,11 @@
 #X floatatom 206 299 5 0.25 4 0 - - - 0;
 #X msg 221 382 length \$1;
 #X msg 261 353 0;
-#X msg 321 494 trackspeed 2.5;
-#X msg 221 353 4000;
 #X msg 192 272 trackspeed \$1;
 #X floatatom 192 249 5 0.25 4 0 - - - 0;
 #X text 287 273 set speed for tracks (also local);
+#X msg 321 494 trackspeed 1.5;
+#X msg 221 353 5000;
 #X connect 0 0 29 3;
 #X connect 1 0 29 2;
 #X connect 2 0 29 1;
@@ -349,10 +349,10 @@
 #X connect 31 0 30 0;
 #X connect 32 0 29 0;
 #X connect 33 0 32 0;
-#X connect 34 0 29 1;
-#X connect 35 0 32 0;
-#X connect 36 0 29 0;
-#X connect 37 0 36 0;
+#X connect 34 0 29 0;
+#X connect 35 0 34 0;
+#X connect 37 0 29 1;
+#X connect 38 0 32 0;
 #X restore 455 328 pd attributes;
 #X text 229 145 <--- stop recording and start playing;
 #X connect 9 0 33 0;
