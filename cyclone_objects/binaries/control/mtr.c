@@ -40,8 +40,11 @@ typedef struct _mtrack{
     float          tr_playat;     // pending one-shot start (0..1), < 0 = none
     float          tr_runstart;   // start position latched for the current run
     float          tr_length;
-    double         tr_clockdelay;
-    double         tr_prevtime;
+    double         tr_prevtime;   // record timestamp only (no longer used for playback)
+    double         tr_basepos;    // unscaled track position (ms) at tr_basetime
+    double         tr_basetime;   // logical time of the last rebase
+    double         tr_target;     // unscaled position the clock is armed for
+    int            tr_armed;      // clock is pending on tr_target
     double         tr_playtime;
     double         tr_trackdur;
     t_clock       *tr_clock;
@@ -84,6 +87,44 @@ static void mtr_updatemaxdur(t_mtr *x){
     x->x_maxdur = maxdur;
 }
 
+/* ---- shared-timeline scheduling ----
+   Each playing track keeps a map from logical time to its unscaled position
+   (ms):  pos(now) = tr_basepos + since(tr_basetime) / scale,
+   scale = x_speed * tr_tempo (real ms per unscaled ms).  Pending clocks are
+   armed on an absolute unscaled target (tr_target), so a speed change just
+   re-bases every track under the old scale and re-arms under the new one. */
+static double mtrack_scale(t_mtrack *tp){
+    return (double)tp->tr_owner->x_speed * (double)tp->tr_tempo;
+}
+
+static double mtrack_pos(t_mtrack *tp){  // unscaled position right now
+    return tp->tr_basepos + clock_gettimesince(tp->tr_basetime) / mtrack_scale(tp);
+}
+
+static void mtrack_setbase(t_mtrack *tp, double pos){
+    tp->tr_basepos = pos;
+    tp->tr_basetime = clock_getlogicaltime();
+}
+
+static void mtrack_arm(t_mtrack *tp, double target){  // wait until position 'target'
+    double wait = (target - mtrack_pos(tp)) * mtrack_scale(tp);
+    if(wait < 0.)
+        wait = 0.;
+    tp->tr_target = target;
+    tp->tr_armed = 1;
+    clock_delay(tp->tr_clock, wait);
+}
+
+static void mtrack_prescale(t_mtrack *tp){  // call BEFORE changing speed/tempo
+    if(tp->tr_mode == MTR_PLAYMODE)
+        mtrack_setbase(tp, mtrack_pos(tp));
+}
+
+static void mtrack_postscale(t_mtrack *tp){  // call AFTER changing speed/tempo
+    if(tp->tr_mode == MTR_PLAYMODE && tp->tr_armed)
+        mtrack_arm(tp, tp->tr_target);
+}
+
 static void mtrack_donext(t_mtrack *tp){
  if(tp->tr_ixnext < 0)
      goto endoftrack;
@@ -102,6 +143,7 @@ static void mtrack_donext(t_mtrack *tp){
              : (tp->tr_sel_start > 0. ? lead + (double)tp->tr_sel_start * span : 0.);
      }
      tp->tr_playat = -1.;
+     mtrack_setbase(tp, tp->tr_runstart);  // run origin on the shared timeline
  }
  while(1){
      int natoms = binbuf_getnatom(tp->tr_binbuf);
@@ -143,10 +185,8 @@ static void mtrack_donext(t_mtrack *tp){
          tp->tr_playtime = newtime;
          tp->tr_atdelta = atmess;
          tp->tr_ixnext = ixmess + 1;
-         float speed = tp->tr_owner->x_speed * tp->tr_tempo;
          if(tp->tr_mode == MTR_PLAYMODE){
-             clock_delay(tp->tr_clock, tp->tr_clockdelay = delta*speed);
-             tp->tr_prevtime = clock_getlogicaltime();
+             mtrack_arm(tp, tp->tr_playtime);  // absolute target on the shared timeline
          }
          else if(ixmess < 2 || first)  // LATER rethink
              continue;  // CHECKED first delta skipped
@@ -196,15 +236,17 @@ endoftrack:
  tp->tr_atdelta = 0;
  tp->tr_prevtime = 0.;
  if(tp->tr_loop){  // loop: restart from the next tick instead of recursing into mtrack_play
-     double wait = 1.;
-     if(tp->tr_length > 0. && tp->tr_playtime < tp->tr_length){
-         double remaining = tp->tr_length - tp->tr_playtime;
-         wait = remaining * tp->tr_owner->x_speed * tp->tr_tempo;
-     }
+     double target;
+     if(tp->tr_mode != MTR_PLAYMODE)  // step-mode loop: position = last event
+         mtrack_setbase(tp, tp->tr_playtime);
+     if(tp->tr_length > 0. && tp->tr_playtime < tp->tr_length)
+         target = tp->tr_length;  // tail wait is a target on the same timeline
+     else
+         target = mtrack_pos(tp) + 1. / mtrack_scale(tp);  // 1 ms real
      tp->tr_ixnext = 0;
      tp->tr_playtime = 0.;
      tp->tr_mode = MTR_PLAYMODE;
-     clock_delay(tp->tr_clock, tp->tr_clockdelay = wait);
+     mtrack_arm(tp, target);
  }
  else
      tp->tr_mode = MTR_STEPMODE;
@@ -385,7 +427,10 @@ endoftrack:
 
 static void mtrack_tick(t_mtrack *tp){
     if(tp->tr_mode == MTR_PLAYMODE){
-        tp->tr_prevtime = 0.;
+        if(tp->tr_armed){  // snap to the ideal position: no error accumulation
+            mtrack_setbase(tp, tp->tr_target);
+            tp->tr_armed = 0;
+        }
         mtrack_donext(tp);
     }
 }
@@ -439,6 +484,7 @@ static void mtrack_dump(t_mtrack *tp){
 }
 
 static void mtrack_setmode(t_mtrack *tp, int newmode){
+    tp->tr_armed = 0;
     if(tp->tr_mode == MTR_PLAYMODE){
         clock_unset(tp->tr_clock);
         tp->tr_ixnext = 0;
@@ -681,21 +727,13 @@ static void mtr_speed(t_mtr *x, t_floatarg f){
         f = 1e-20;
     else if(f > 1e20)
         f = 1e20;
-    double new_speed = 1. / f;
-    double ratio = new_speed / x->x_speed;
-    for(int i = 0; i < x->x_ntracks; i++){
-        t_mtrack *tp = x->x_tracks[i];
-        if(tp->tr_mode == MTR_PLAYMODE && tp->tr_prevtime > 0.){
-            double remaining = tp->tr_clockdelay
-                - clock_gettimesince(tp->tr_prevtime);
-            if(remaining < 0.)
-                remaining = 0.;
-            tp->tr_clockdelay = remaining * ratio;
-            clock_delay(tp->tr_clock, tp->tr_clockdelay);
-            tp->tr_prevtime = clock_getlogicaltime();
-        }
-    }
-    x->x_speed = new_speed;
+    for(int i = 0; i < x->x_ntracks; i++)
+        if(x->x_tracks[i])
+            mtrack_prescale(x->x_tracks[i]);   // all tracks re-based at the same instant, old scale
+    x->x_speed = 1. / f;
+    for(int i = 0; i < x->x_ntracks; i++)
+        if(x->x_tracks[i])
+            mtrack_postscale(x->x_tracks[i]);  // all pending clocks re-armed, new scale
 }
 
 static void mtrack_trackspeed(t_mtrack *tp, t_floatarg f){
@@ -703,16 +741,9 @@ static void mtrack_trackspeed(t_mtrack *tp, t_floatarg f){
         f = 1e-20;
     else if(f > 1e20)
         f = 1e20;
-    float newtempo = 1. / f;
-    if(tp->tr_prevtime > 0.){
-        tp->tr_clockdelay -= clock_gettimesince(tp->tr_prevtime);
-        tp->tr_clockdelay *= newtempo / tp->tr_tempo;
-        if(tp->tr_clockdelay < 0.)
-            tp->tr_clockdelay = 0.;
-        clock_delay(tp->tr_clock, tp->tr_clockdelay);
-        tp->tr_prevtime = clock_getlogicaltime();
-    }
-    tp->tr_tempo = newtempo;
+    mtrack_prescale(tp);
+    tp->tr_tempo = 1. / f;
+    mtrack_postscale(tp);
 }
 
 static void mtrack_loop(t_mtrack *tp, t_floatarg f){
@@ -1385,8 +1416,11 @@ static void *mtr_new(t_symbol *s, int ac, t_atom *av){
                 tp->tr_atdelta = 0;
                 tp->tr_ixnext = 0;
                 tp->tr_tempo = 1.;
-                tp->tr_clockdelay = 0.;
                 tp->tr_prevtime = 0.;
+                tp->tr_basepos = 0.;
+                tp->tr_basetime = 0.;
+                tp->tr_target = 0.;
+                tp->tr_armed = 0;
             }
             mtr_updatemaxdur(x);
         }
