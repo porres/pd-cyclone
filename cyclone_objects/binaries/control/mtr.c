@@ -1460,6 +1460,7 @@ CYCLONE_OBJ_API void mtr_setup(void){
     mtr_class = class_new(gensym("mtr"), (t_newmethod)mtr_new,
         (t_method)mtr_free, sizeof(t_mtr), 0, A_GIMME, 0);
     class_addmethod(mtr_class, (t_method)mtr_speed, gensym("speed"), A_FLOAT, 0);
+    class_addmethod(mtr_class, (t_method)mtr_trackspeed, gensym("trackspeed"), A_FLOAT, 0);
     class_addmethod(mtr_class, (t_method)mtr_embed, gensym("embed"), A_FLOAT, 0);
     class_addmethod(mtr_class, (t_method)mtr_loop, gensym("loop"), A_FLOAT, 0);
     class_addmethod(mtr_class, (t_method)mtr_record, gensym("record"), A_GIMME, 0);
