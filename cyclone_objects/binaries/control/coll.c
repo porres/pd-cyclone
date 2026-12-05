@@ -799,7 +799,7 @@ static void collcommon_readhook(t_pd *z, t_symbol *fn, int ac, t_atom *av){
     ac = 0;
     av = NULL;
     t_collcommon *cc = (t_collcommon *)z;
-    collcommon_doread(cc, fn, cc->c_refs ? cc->c_refs->x_canvas : 0, 0);
+    freebytes(collcommon_doread(cc, fn, cc->c_refs ? cc->c_refs->x_canvas : 0, 0), sizeof(t_msg));
 }
 
 static void collcommon_tobinbuf(t_collcommon *cc, t_binbuf *bb){
@@ -825,12 +825,12 @@ static void collcommon_tobinbuf(t_collcommon *cc, t_binbuf *bb){
 
 static t_msg *collcommon_dowrite(t_collcommon *cc, t_symbol *fn, t_canvas *cv, int threaded){
     t_binbuf *bb;
+    if(!fn && !(fn = cc->c_filename))  /* !fn: 'writeagain' */
+		return(0);
 	t_msg *m = (t_msg *)(getbytes(sizeof(*m)));
 	m->m_flag = 0;
 	m->m_line = 0;
     char buf[MAXPDSTRING];
-    if(!fn && !(fn = cc->c_filename))  /* !fn: 'writeagain' */
-		return(0);
     if(cv || (cv = cc->c_lastcanvas))  /* !cv: 'write' w/o arg, 'writeagain' */
         canvas_makefilename(cv, fn->s_name, buf, MAXPDSTRING);
     else{
@@ -854,7 +854,7 @@ static t_msg *collcommon_dowrite(t_collcommon *cc, t_symbol *fn, t_canvas *cv, i
 
 static void collcommon_writehook(t_pd *z, t_symbol *fn, int ac, t_atom *av){
     ac = 0, av = NULL;
-    collcommon_dowrite((t_collcommon *)z, fn, 0, 0);
+    freebytes(collcommon_dowrite((t_collcommon *)z, fn, 0, 0), sizeof(t_msg));
 }
 
 static void coll_embedhook(t_pd *z, t_binbuf *bb, t_symbol *bindsym){
@@ -1020,6 +1020,7 @@ static void coll_bind(t_coll *x, t_symbol *name){
                     x->x_initread = 1;
                     clock_delay(x->x_clock, 0);
                 };
+                freebytes(msg, sizeof(*msg));
             };
         }
         else{
@@ -1765,6 +1766,7 @@ static void coll_read(t_coll *x, t_symbol *s){
                     x->x_filebang = 1;
                     clock_delay(x->x_clock, 0);
                 };
+                freebytes(msg, sizeof(*msg));
 			}
             coll_update(x);
 		}
@@ -1786,7 +1788,7 @@ static void coll_write(t_coll *x, t_symbol *s){
                 //collcommon_dowrite(cc, s, x->x_canvas, 0);
             }
             else
-                collcommon_dowrite(cc, s, x->x_canvas, 0);
+                freebytes(collcommon_dowrite(cc, s, x->x_canvas, 0), sizeof(t_msg));
 		}
 		else
             panel_save(cc->c_filehandle, 0, 0);  /* CHECKED no default name */
@@ -1809,6 +1811,7 @@ static void coll_readagain(t_coll *x){
                 x->x_filebang = 1;
                 clock_delay(x->x_clock, 0);
             };
+            freebytes(msg, sizeof(*msg));
         }
         coll_update(x);
     }
@@ -1827,7 +1830,7 @@ static void coll_writeagain(t_coll *x){
             //collcommon_dowrite(cc, 0, 0, 0);
         }
         else
-            collcommon_dowrite(cc, 0, 0, 0);
+            freebytes(collcommon_dowrite(cc, 0, 0, 0), sizeof(t_msg));
     }
     else
 		panel_save(cc->c_filehandle, 0, 0);  /* CHECKED no default name */
@@ -2017,19 +2020,7 @@ static void coll_free(t_coll *x){
 
 static void *coll_new(t_symbol *s, int argc, t_atom *argv){
     s = NULL;
-    t_coll *x = (t_coll *)pd_new(coll_class);
     t_symbol *file = NULL;
-    x->x_fileext = &s_;
-    x->x_canvas = canvas_getcurrent();
-    char buf[MAXPDSTRING];
-    buf[MAXPDSTRING-1] = 0;
-    sprintf(buf, "#%lx", (long)x);
-    pd_bind(&x->x_ob.ob_pd, x->x_bindsym = gensym(buf));
-    outlet_new((t_object *)x, &s_);
-    x->x_keyout = outlet_new((t_object *)x, &s_);
-    x->x_filebangout = outlet_new((t_object *)x, &s_bang);
-    x->x_dumpbangout = outlet_new((t_object *)x, &s_bang);
-    x->x_filehandle = file_new((t_pd *)x, coll_embedhook, 0, 0, 0);
     int no_search = 0;
     int embed = COLLEMBED;
     int threaded = COLLTHREAD;
@@ -2073,6 +2064,18 @@ static void *coll_new(t_symbol *s, int argc, t_atom *argv){
         else
             goto errstate;
     };
+    t_coll *x = (t_coll *)pd_new(coll_class);
+    x->x_fileext = &s_;
+    x->x_canvas = canvas_getcurrent();
+    char buf[MAXPDSTRING];
+    buf[MAXPDSTRING-1] = 0;
+    sprintf(buf, "#%lx", (long)x);
+    pd_bind(&x->x_ob.ob_pd, x->x_bindsym = gensym(buf));
+    outlet_new((t_object *)x, &s_);
+    x->x_keyout = outlet_new((t_object *)x, &s_);
+    x->x_filebangout = outlet_new((t_object *)x, &s_bang);
+    x->x_dumpbangout = outlet_new((t_object *)x, &s_bang);
+    x->x_filehandle = file_new((t_pd *)x, coll_embedhook, 0, 0, 0);
     x->x_is_opened = 0;
     x->x_threaded = 0; //changed from -1 which broke on windows
     x->x_nosearch = no_search;
@@ -2091,7 +2094,7 @@ static void *coll_new(t_symbol *s, int argc, t_atom *argv){
 //    coll_flags(x, (int)embed, 0);
     return(x);
 	errstate:
-		pd_error(x, "[coll]: improper args");
+		pd_error(NULL, "[coll]: improper args");
 		return NULL;
 }
 
