@@ -119,9 +119,7 @@ static void collcommon_release(t_collcommon *cc);
 static t_symbol * coll_fullfilename(t_coll *x, t_symbol * filename){
     char buf[MAXPDSTRING];
     if(x->x_fileext != &s_){
-        strncpy(buf, filename->s_name, MAXPDSTRING - COLL_MAXEXTLEN - 1); //need space for period
-        strcat(buf, ".");
-        strcat(buf, x->x_fileext->s_name);
+        snprintf(buf, MAXPDSTRING, "%.*s.%s", MAXPDSTRING - COLL_MAXEXTLEN - 2, filename->s_name, x->x_fileext->s_name);
         return (gensym(buf));
     }
     else
@@ -133,8 +131,12 @@ void coll_messarg(t_pd *x, t_symbol *s){
     pd_error(x, "[coll]: bad arguments for message \"%s\"", s->s_name);
 }
 
+static int coll_inrange(t_float f){ // (int)f is undefined outside int, and for NaN
+    return(f >= -2147483648. && f < 2147483648.);
+}
+
 int coll_checkint(t_pd *x, t_float f, int *valuep, t_symbol *mess){
-    if((*valuep = (int)f) == f)
+    if((*valuep = coll_inrange(f) ? (int)f : 0) == f)
         return (1);
     else{
         if(mess == &s_float)
@@ -255,19 +257,18 @@ static int collelem_less(t_collelem *ep1, t_collelem *ep2, int ndx, int swap){
         ep2 = ep;
     }
     if(ndx < 0){
-        const char *st1 = ep1->e_symkey->s_name;
-        const char *st2 = ep2->e_symkey->s_name;
         if(ep1->e_symkey)  // CHECKED incompatible with 4.07, but consistent
-            isless = (ep2->e_symkey ? strcmp(st1, st2) < 0 : 1);
+            isless = (ep2->e_symkey ? strcmp(ep1->e_symkey->s_name, ep2->e_symkey->s_name) < 0 : 1);
         else if(ep2->e_symkey)
             isless = 0;  // CHECKED incompatible with 4.07, but consistent
         else
             isless = (ep1->e_numkey < ep2->e_numkey);  // CHECKED in 4.07
     }
     else{
-        t_atom *ap1 = (ndx < ep1->e_size ?
+        static t_atom none; // A_NULL, for empty elements (from files)
+        t_atom *ap1 = (!ep1->e_size ? &none : ndx < ep1->e_size ?
             ep1->e_data + ndx : ep1->e_data + ep1->e_size - 1);
-        t_atom *ap2 = (ndx < ep2->e_size ?
+        t_atom *ap2 = (!ep2->e_size ? &none : ndx < ep2->e_size ?
             ep2->e_data + ndx : ep2->e_data + ep2->e_size - 1);
         if(ap1->a_type == A_FLOAT){
             if(ap2->a_type == A_FLOAT)
@@ -1136,7 +1137,7 @@ static void coll_do_update(t_coll *x){
         t_binbuf *bb = binbuf_new();
         int natoms, newline;
         t_atom *ap;
-        char buf[MAXPDSTRING];
+        char buf[MAXPDSTRING + 2]; // a space before the atom, and atom_string() can write one past its size
         collcommon_tobinbuf(cc, bb);
         natoms = binbuf_getnatom(bb);
         ap = binbuf_getvec(bb);
@@ -1177,7 +1178,7 @@ static void coll_do_open(t_coll *x){
     else
 #endif
     {
-        char buf[MAXPDSTRING];
+        char buf[MAXPDSTRING + 2]; // a space before the atom, and atom_string() can write one past its size
         char *name = (char *)(x->x_name ? x->x_name->s_name : "Untitled");
         editor_open(cc->c_filehandle, name, "coll");
         t_binbuf *bb = binbuf_new();
@@ -1206,7 +1207,7 @@ static void coll_do_open(t_coll *x){
 }
 
 static void coll_is_opened(t_coll *x, t_floatarg f, t_floatarg open){
-    x->x_is_opened = (int)f;
+    x->x_is_opened = (f != 0);
     open ? coll_do_open(x) : coll_do_update(x);
 }
 
@@ -1287,7 +1288,10 @@ static void coll_insert2(t_coll *x, t_symbol *s, int ac, t_atom *av){
     int numkey;
     if(ac >= 2 && av->a_type == A_FLOAT){
         // get the int from the first elt if exists and store in numkey
-        coll_checkint((t_pd *) x, av->a_w.w_float, &numkey, 0);
+        if(!coll_checkint((t_pd *) x, av->a_w.w_float, &numkey, 0) && !coll_inrange(av->a_w.w_float)){
+            pd_error(x, "[coll]: key out of range for message '%s'", s->s_name);
+            return;
+        }
         // retrieve elem with numkey if it exists
         ep = collcommon_numkey(cc, numkey);
         if(ep){
@@ -1321,7 +1325,10 @@ static void coll_insert(t_coll *x, t_symbol *s, int ac, t_atom *av){
     int numkey;
     if(ac >= 2 && av->a_type == A_FLOAT){
         // get the int from the first elt if exists and store in numkey
-        coll_checkint((t_pd *) x, av->a_w.w_float, &numkey, 0);
+        if(!coll_checkint((t_pd *) x, av->a_w.w_float, &numkey, 0) && !coll_inrange(av->a_w.w_float)){
+            pd_error(x, "[coll]: key out of range for message '%s'", s->s_name);
+            return;
+        }
         // retrieve elem with numkey if it exists
         ep = collcommon_numkey(cc, numkey);
         if(ep){
@@ -1647,7 +1654,7 @@ static void coll_nth(t_coll *x, t_symbol *s, int ac, t_atom *av){
         int ndx;
         t_collelem *ep;
         if(coll_checkint((t_pd *)x, av[1].a_w.w_float, &ndx, s) &&
-        (ep = coll_findkey(x, av, s)) &&ep->e_size >= ndx){
+        (ep = coll_findkey(x, av, s)) && ndx >= 1 && ep->e_size >= ndx){
             t_atom *ap = ep->e_data + --ndx;
             if(ap->a_type == A_FLOAT)
 				outlet_float(((t_object *)x)->ob_outlet, ap->a_w.w_float);
