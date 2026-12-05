@@ -279,7 +279,7 @@
 #X connect 21 0 9 1;
 #X connect 22 0 9 1;
 #X restore 491 307 pd more;
-#N canvas 650 47 658 808 attributes 0;
+#N canvas 650 47 658 808 attributes 1;
 #X obj 395 608 hsl 128 15 0 127 0 0 empty empty empty -2 -8 0 10 #dcdcdc #000000 #000000 0 1;
 #X obj 394 583 hsl 128 15 0 127 0 0 empty empty empty -2 -8 0 10 #dcdcdc #000000 #000000 0 1;
 #X obj 394 553 hsl 128 15 0 127 0 0 empty empty empty -2 -8 0 10 #dcdcdc #000000 #000000 0 1;
@@ -324,7 +324,7 @@
 #X floatatom 192 249 5 0.25 4 0 - - - 0;
 #X text 287 273 set speed for tracks (also local);
 #X msg 321 494 trackspeed 1.5;
-#X msg 221 353 5000;
+#X msg 221 353 4000;
 #X connect 0 0 29 3;
 #X connect 1 0 29 2;
 #X connect 2 0 29 1;

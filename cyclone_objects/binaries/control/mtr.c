@@ -42,7 +42,8 @@ typedef struct _mtrack{
     float          tr_length;
     double         tr_prevtime;   // record timestamp only (no longer used for playback)
     double         tr_basepos;    // unscaled track position (ms) at tr_basetime
-    double         tr_basetime;   // logical time of the last rebase
+    double         tr_basetime;   // logical time (system units) of the last rebase
+    double         tr_duetime;    // ideal absolute logical time of tr_target
     double         tr_target;     // unscaled position the clock is armed for
     int            tr_armed;      // clock is pending on tr_target
     double         tr_playtime;
@@ -89,35 +90,41 @@ static void mtr_updatemaxdur(t_mtr *x){
 
 /* ---- shared-timeline scheduling ----
    Each playing track keeps a map from logical time to its unscaled position
-   (ms):  pos(now) = tr_basepos + since(tr_basetime) / scale,
+   (ms):  pos(t) = tr_basepos + since(tr_basetime) / scale,
    scale = x_speed * tr_tempo (real ms per unscaled ms).  Pending clocks are
-   armed on an absolute unscaled target (tr_target), so a speed change just
-   re-bases every track under the old scale and re-arms under the new one. */
+   armed on an absolute unscaled target (tr_target) whose ideal absolute due
+   time (tr_duetime) is stored.  When a clock fires, the track snaps to the
+   IDEAL (target, duetime) pair, never to the time the callback happened to
+   run, so scheduler lateness cannot accumulate.  A speed change re-bases
+   every track under the old scale and re-arms under the new one. */
 static double mtrack_scale(t_mtrack *tp){
     return (double)tp->tr_owner->x_speed * (double)tp->tr_tempo;
+}
+
+static double mtrack_msunits(double ms){  // ms -> logical time units
+    return clock_getsystimeafter(ms) - clock_getlogicaltime();
 }
 
 static double mtrack_pos(t_mtrack *tp){  // unscaled position right now
     return tp->tr_basepos + clock_gettimesince(tp->tr_basetime) / mtrack_scale(tp);
 }
 
-static void mtrack_setbase(t_mtrack *tp, double pos){
+static void mtrack_setbase(t_mtrack *tp, double pos, double time){
     tp->tr_basepos = pos;
-    tp->tr_basetime = clock_getlogicaltime();
+    tp->tr_basetime = time;
 }
 
-static void mtrack_arm(t_mtrack *tp, double target){  // wait until position 'target'
-    double wait = (target - mtrack_pos(tp)) * mtrack_scale(tp);
-    if(wait < 0.)
-        wait = 0.;
+static void mtrack_arm(t_mtrack *tp, double target){  // fire when position reaches 'target'
     tp->tr_target = target;
+    tp->tr_duetime = tp->tr_basetime
+        + mtrack_msunits((target - tp->tr_basepos) * mtrack_scale(tp));
     tp->tr_armed = 1;
-    clock_delay(tp->tr_clock, wait);
+    clock_set(tp->tr_clock, tp->tr_duetime);  // absolute; Pd clamps past times to "now"
 }
 
 static void mtrack_prescale(t_mtrack *tp){  // call BEFORE changing speed/tempo
     if(tp->tr_mode == MTR_PLAYMODE)
-        mtrack_setbase(tp, mtrack_pos(tp));
+        mtrack_setbase(tp, mtrack_pos(tp), clock_getlogicaltime());
 }
 
 static void mtrack_postscale(t_mtrack *tp){  // call AFTER changing speed/tempo
@@ -143,7 +150,7 @@ static void mtrack_donext(t_mtrack *tp){
              : (tp->tr_sel_start > 0. ? lead + (double)tp->tr_sel_start * span : 0.);
      }
      tp->tr_playat = -1.;
-     mtrack_setbase(tp, tp->tr_runstart);  // run origin on the shared timeline
+     mtrack_setbase(tp, tp->tr_runstart, tp->tr_basetime);  // new run origin, same ideal time (loop-safe)
  }
  while(1){
      int natoms = binbuf_getnatom(tp->tr_binbuf);
@@ -238,7 +245,7 @@ endoftrack:
  if(tp->tr_loop){  // loop: restart from the next tick instead of recursing into mtrack_play
      double target;
      if(tp->tr_mode != MTR_PLAYMODE)  // step-mode loop: position = last event
-         mtrack_setbase(tp, tp->tr_playtime);
+         mtrack_setbase(tp, tp->tr_playtime, clock_getlogicaltime());
      if(tp->tr_length > 0. && tp->tr_playtime < tp->tr_length)
          target = tp->tr_length;  // tail wait is a target on the same timeline
      else
@@ -428,7 +435,7 @@ endoftrack:
 static void mtrack_tick(t_mtrack *tp){
     if(tp->tr_mode == MTR_PLAYMODE){
         if(tp->tr_armed){  // snap to the ideal position: no error accumulation
-            mtrack_setbase(tp, tp->tr_target);
+            mtrack_setbase(tp, tp->tr_target, tp->tr_duetime);  // ideal, not actual, time
             tp->tr_armed = 0;
         }
         mtrack_donext(tp);
@@ -502,6 +509,7 @@ static void mtrack_setmode(t_mtrack *tp, int newmode){
             tp->tr_prevtime = 0.;
             tp->tr_trackdur = mtrack_getduration(tp);
             tp->tr_playtime = 0.;
+            mtrack_setbase(tp, 0., clock_getlogicaltime());
             mtrack_donext(tp);
             break;
         default:
@@ -1420,6 +1428,7 @@ static void *mtr_new(t_symbol *s, int ac, t_atom *av){
                 tp->tr_basepos = 0.;
                 tp->tr_basetime = 0.;
                 tp->tr_target = 0.;
+                tp->tr_duetime = 0.;
                 tp->tr_armed = 0;
             }
             mtr_updatemaxdur(x);
