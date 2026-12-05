@@ -8,6 +8,7 @@
 
 #define ANAL_DEFSIZE  128
 #define ANAL_MAXSIZE  16384
+#define ANAL_CHUNK    1024  /* table entries per dirty flag */
 
 typedef struct _anal{
     t_object  x_ob;
@@ -18,17 +19,26 @@ typedef struct _anal{
     /* CHECKED: the 'weight' count is a signed short (2 bytes),
        wrapping into negative domain without any warning.
        LATER consider complaining at == SHRT_MAX. */
+    char     *x_dirty;  /* per chunk: written since the last clear */
 } t_anal;
 
 static t_class *anal_class;
 
-static void anal_reset(t_anal *x){
-    memset(x->x_table, 0, x->x_bytesize);
-    x->x_value = -1;
+/* zero only the written chunks: memset() would commit all of a big table */
+static void anal_clear(t_anal *x){
+    int i, n = x->x_size * x->x_size;
+    for (i = 0; i < n; i += ANAL_CHUNK){
+        if (x->x_dirty[i / ANAL_CHUNK]){
+            int count = n - i < ANAL_CHUNK ? n - i : ANAL_CHUNK;
+            memset(x->x_table + i, 0, count * sizeof(*x->x_table));
+            x->x_dirty[i / ANAL_CHUNK] = 0;
+        }
+    }
 }
 
-static void anal_clear(t_anal *x){
-    memset(x->x_table, 0, x->x_bytesize);
+static void anal_reset(t_anal *x){
+    anal_clear(x);
+    x->x_value = -1;
 }
 
 static void anal_float(t_anal *x, t_float f){
@@ -41,6 +51,7 @@ static void anal_float(t_anal *x, t_float f){
                 t_atom at[3];
                 int ndx = x->x_value * x->x_size + value;
                 x->x_table[ndx]++;
+                x->x_dirty[ndx / ANAL_CHUNK] = 1;
                 SETFLOAT(at, x->x_value);
                 SETFLOAT(&at[1], value);
                 SETFLOAT(&at[2], x->x_table[ndx]);
@@ -59,6 +70,7 @@ static void anal_float(t_anal *x, t_float f){
 static void anal_free(t_anal *x){
     if (x->x_table)
         freebytes(x->x_table, x->x_bytesize);
+    freebytes(x->x_dirty, x->x_size * x->x_size / ANAL_CHUNK + 1);
 }
 
 static void *anal_new(t_floatarg f){
@@ -66,6 +78,7 @@ static void *anal_new(t_floatarg f){
     int size = (int)f;
     int bytesize;
     int *table;
+    char *dirty;
     if (size < 1)
 	/* CHECKED: 1 is allowed (such an object rejects any nonzero input) */
 	size = ANAL_DEFSIZE;
@@ -77,13 +90,17 @@ static void *anal_new(t_floatarg f){
     bytesize = size * size * sizeof(*table);
     if (!(table = (int *)getbytes(bytesize)))
         return (0);
+    if (!(dirty = (char *)getbytes(size * size / ANAL_CHUNK + 1))){
+        freebytes(table, bytesize);
+        return (0);
+    }
     x = (t_anal *)pd_new(anal_class);
     x->x_size = size;
     x->x_bytesize = bytesize;
     x->x_table = table;
+    x->x_dirty = dirty;
     outlet_new((t_object *)x, &s_list);
-    anal_reset(x);
-    anal_clear(x);
+    x->x_value = -1;
     return (x);
 }
 
