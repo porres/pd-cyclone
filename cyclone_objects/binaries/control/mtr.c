@@ -1202,10 +1202,14 @@ static int mtr_writetrack(t_mtr *x, t_mtrack *tp, FILE *fp){
     if(natoms){  /* CHECKED empty tracks not stored */
         char sbuf[MTR_FILEBUFSIZE], *bp = sbuf, *ep = sbuf + MTR_FILEBUFSIZE;
         int ncolumn = 0;
+        int blockstart = 1;          /* next atom is a delta (first atom of a block) */
+        double realtime = 0.;        /* exact running time (ms) */
+        double writtentime = 0.;     /* running time as written to file (integer ms) */
         t_atom *ap = binbuf_getvec(tp->tr_binbuf);
         fprintf(fp, "track %d;\n", tp->tr_id);
         for(; natoms--; ap++){
             int length;
+            t_atom tmp;
             /* from binbuf_write():
            ``estimate how many characters will be needed.  Printing out
            symbols may need extra characters for inserting backslashes.'' */
@@ -1222,6 +1226,7 @@ static int mtr_writetrack(t_mtr *x, t_mtrack *tp, FILE *fp){
                 *bp++ = ';';
                 *bp++ = '\n';
                 ncolumn = 0;
+                blockstart = 1;
             }
             else if(ap->a_type == A_COMMA){
                 *bp++ = ',';
@@ -1232,7 +1237,22 @@ static int mtr_writetrack(t_mtr *x, t_mtrack *tp, FILE *fp){
                     *bp++ = ' ';
                     ncolumn++;
                 }
-                atom_string(ap, bp, (ep - bp) - 2);
+                if(blockstart && ap->a_type == A_FLOAT){
+                    /* delta: round so the file only holds integers.  We round the
+                       ABSOLUTE time and write the difference to the previously
+                       written time, so rounding errors never accumulate. */
+                    double delta = ap->a_w.w_float;
+                    if(delta < 0.)
+                        delta = 0.;
+                    realtime += delta;
+                    double target = (double)(long)(realtime + 0.5);  /* round to nearest */
+                    SETFLOAT(&tmp, (t_float)(target - writtentime));
+                    writtentime = target;
+                    atom_string(&tmp, bp, (ep - bp) - 2);
+                }
+                else
+                    atom_string(ap, bp, (ep - bp) - 2);
+                blockstart = 0;
                 length = strlen(bp);
                 if(ncolumn && ncolumn + length > MTR_FILEMAXCOLUMNS){
                     bp[-1] = '\n';
