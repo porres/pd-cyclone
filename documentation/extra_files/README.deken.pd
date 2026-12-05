@@ -10,7 +10,7 @@
 #X msg 80 120 symbol All_about_cyclone.pd;
 #X obj 80 85 bng 19 250 50 0 empty empty empty 0 -10 0 12 #dfdfdf #000000 #000000;
 #X obj 80 23 loadbang;
-#X obj 80 53 delay 1000;
+#X obj 80 53 delay 5000;
 #X connect 0 0 1 0;
 #X connect 1 0 2 0;
 #X connect 3 0 0 0;
