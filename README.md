@@ -29,7 +29,7 @@ Find Cyclone's latest releases at: https://github.com/porres/pd-cyclone/releases
 -------
 ### About Cyclone:
 
-Cyclone is a legacy library and an important piece of the now long abandoned Pd-Extended (which no one should be using now in the 2020's). You can download Cyclone for Pd Vanilla these days but current Pd forks also carry Cyclone, like Pd-l2ork <https://github.com/pd-l2ork/pd-l2ork> (which is based on Pd-Extended but ported to the nw.js gui front) and PlugData  <https://github.com/timothyschoen/PlugData>
+Cyclone is a legacy library and an important piece of the now long abandoned Pd-Extended (which no one should be using now in the mid to late 2020's). You can download Cyclone for Pd Vanilla these days but current Pd forks also carry Cyclone, like Pd-l2ork <https://github.com/pd-l2ork/pd-l2ork> (which is based on Pd-Extended but ported to the nw.js gui front) and PlugData  <https://github.com/timothyschoen/PlugData>
 
 The original author of Cyclone (Krzysztof Czaja) abandoned it in 2005 at version 0.1-alpha55, when Cyclone was compatible to MAX 4.0. Cyclone was then incorporated and available in Pd-extended, where it only a had a minor update under the maintenance of Hans-Christoph Steiner in 2013 (0.1-alpha56), right before Pd-extended and Cyclone (by consequence) were abandoned altogether. Under a new maintenance phase by Fred Jan Kraan, 0.1-alpha57 and Cyclone 0.2 beta versions were released, still closely related to the previous '0.1-alpha' releases and mostly compliant to Max 4.0!
 
