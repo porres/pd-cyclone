@@ -390,6 +390,7 @@ static void curve_stop(t_curve *x)
 {
     x->x_nsegs = 0;
     x->x_nleft = 0;
+    x->x_retarget = 0;
 }
 
 static void curve_pause(t_curve *x)

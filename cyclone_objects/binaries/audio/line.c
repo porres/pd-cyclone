@@ -226,6 +226,7 @@ static void line_stop(t_line *x)
 {
     x->x_nsegs = 0;
     x->x_nleft = 0;
+    x->x_retarget = 0;
 }
 
 static void line_pause(t_line *x)

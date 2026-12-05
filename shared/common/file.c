@@ -857,6 +857,12 @@ void embed_save(t_gobj *master, t_binbuf *bb){
     binbuf_addv(bb, "ss;", ps__C, gensym("restore"));
 }
 
+void file_setcanvas(t_file *f, t_canvas *cv){ // for a proxy that outlives the canvas it was made in
+    f->f_canvas = cv;
+    if(f->f_savepanel)
+        f->f_savepanel->f_canvas = cv;
+}
+
 int file_ismapped(t_file *f){
     return(f->f_canvas->gl_mapped);
 }

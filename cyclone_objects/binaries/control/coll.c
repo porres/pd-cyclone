@@ -52,10 +52,9 @@ typedef struct _collcommon{
     t_pd           c_pd;
     struct _coll  *c_refs;      /* used in read-banging and dirty flag handling */
     int            c_increation;
-    int            c_volatile;
-    int            c_selfmodified;
+    unsigned int   c_relinks;    /* bumped when elements are added, removed or moved */
+    int            c_busy;       /* outputs in progress */
     int            c_fileoninit; //if successfully loading a file on init
-    int            c_entered;    /* a counter, LATER rethink */
     int            c_embedflag;  /* common field (CHECKED in 'TEXT' files) */
     t_symbol      *c_filename;   /* CHECKED common for all, read and write */
     t_canvas      *c_lastcanvas;
@@ -114,14 +113,13 @@ typedef struct _threadedFunctionParams{
 
 static t_class *coll_class;
 static t_class *collcommon_class;
+static void collcommon_release(t_collcommon *cc);
 
 // if fileext is set, append it
 static t_symbol * coll_fullfilename(t_coll *x, t_symbol * filename){
     char buf[MAXPDSTRING];
     if(x->x_fileext != &s_){
-        strncpy(buf, filename->s_name, MAXPDSTRING - COLL_MAXEXTLEN - 1); //need space for period
-        strcat(buf, ".");
-        strcat(buf, x->x_fileext->s_name);
+        snprintf(buf, MAXPDSTRING, "%.*s.%s", MAXPDSTRING - COLL_MAXEXTLEN - 2, filename->s_name, x->x_fileext->s_name);
         return (gensym(buf));
     }
     else
@@ -133,8 +131,12 @@ void coll_messarg(t_pd *x, t_symbol *s){
     pd_error(x, "[coll]: bad arguments for message \"%s\"", s->s_name);
 }
 
+static int coll_inrange(t_float f){ // (int)f is undefined outside int, and for NaN
+    return(f >= -2147483648. && f < 2147483648.);
+}
+
 int coll_checkint(t_pd *x, t_float f, int *valuep, t_symbol *mess){
-    if((*valuep = (int)f) == f)
+    if((*valuep = coll_inrange(f) ? (int)f : 0) == f)
         return (1);
     else{
         if(mess == &s_float)
@@ -255,19 +257,18 @@ static int collelem_less(t_collelem *ep1, t_collelem *ep2, int ndx, int swap){
         ep2 = ep;
     }
     if(ndx < 0){
-        const char *st1 = ep1->e_symkey->s_name;
-        const char *st2 = ep2->e_symkey->s_name;
         if(ep1->e_symkey)  // CHECKED incompatible with 4.07, but consistent
-            isless = (ep2->e_symkey ? strcmp(st1, st2) < 0 : 1);
+            isless = (ep2->e_symkey ? strcmp(ep1->e_symkey->s_name, ep2->e_symkey->s_name) < 0 : 1);
         else if(ep2->e_symkey)
             isless = 0;  // CHECKED incompatible with 4.07, but consistent
         else
             isless = (ep1->e_numkey < ep2->e_numkey);  // CHECKED in 4.07
     }
     else{
-        t_atom *ap1 = (ndx < ep1->e_size ?
+        static t_atom none; // A_NULL, for empty elements (from files)
+        t_atom *ap1 = (!ep1->e_size ? &none : ndx < ep1->e_size ?
             ep1->e_data + ndx : ep1->e_data + ep1->e_size - 1);
-        t_atom *ap2 = (ndx < ep2->e_size ?
+        t_atom *ap2 = (!ep2->e_size ? &none : ndx < ep2->e_size ?
             ep2->e_data + ndx : ep2->e_data + ep2->e_size - 1);
         if(ap1->a_type == A_FLOAT){
             if(ap2->a_type == A_FLOAT)
@@ -333,10 +334,10 @@ static void collcommon_dirty(t_collcommon *cc){
 }
 
 static void collcommon_modified(t_collcommon *cc, int relinked){
+    if(relinked) // also while c_increation: then a 'read' frees the elements
+        cc->c_relinks++;
     if(cc->c_increation)
         return;
-    if(relinked)
-        cc->c_volatile = 1;
     collcommon_dirty(cc);
 }
 
@@ -711,6 +712,7 @@ static int collcommon_frombinbuf(t_collcommon *cc, t_binbuf *bb){
 
 static t_msg *collcommon_doread(t_collcommon *cc, t_symbol *fn, t_canvas *cv, int threaded){
     t_binbuf *bb;
+    int nlines = 0;
 	t_msg *m = (t_msg *)(getbytes(sizeof(*m)));
 	m->m_flag = 0;
 	m->m_line = 0;
@@ -746,17 +748,8 @@ static t_msg *collcommon_doread(t_collcommon *cc, t_symbol *fn, t_canvas *cv, in
 			post("coll: can't find file '%s'", fn->s_name);
 	}
     else if(!binbuf_read(bb, buf, "", 0)){
-		int nlines = collcommon_frombinbuf(cc, bb);
+		nlines = collcommon_frombinbuf(cc, bb);
 		if(nlines > 0){
-			t_coll *x;
-			/* LATER consider making this more robust
-             //now taken care of by coll_read for obj specificity
-            //leaving here so i remember how to do this o/wise - DK */
-            if(COLL_ALLBANG){
-                for(x = cc->c_refs; x; x = x->x_next){
-                    outlet_bang(x->x_filebangout);
-                };
-            };
 			cc->c_lastcanvas = cv;
 			cc->c_filename = fn;
 			m->m_flag |= 0x04;
@@ -782,13 +775,31 @@ static t_msg *collcommon_doread(t_collcommon *cc, t_symbol *fn, t_canvas *cv, in
 			collcommon_modified(cc, 1);
 	}
     binbuf_free(bb);
+    if(COLL_ALLBANG && nlines > 0 && cc->c_refs){ // last, to the users cc had: a receiver's 'refer' can move them or free cc
+        int n = 0, i;
+        t_coll *x, **users;
+        for(x = cc->c_refs; x; x = x->x_next)
+            n++;
+        users = (t_coll **)getbytes(n * sizeof(*users));
+        for(i = 0, x = cc->c_refs; x; x = x->x_next)
+            users[i++] = x;
+        cc->c_busy++;
+        for(i = 0; i < n; i++){
+            for(x = cc->c_refs; x && x != users[i]; x = x->x_next);
+            if(x) // still a user
+                outlet_bang(x->x_filebangout);
+        }
+        collcommon_release(cc);
+        freebytes(users, n * sizeof(*users));
+    }
 	return(m);
 }
 
 static void collcommon_readhook(t_pd *z, t_symbol *fn, int ac, t_atom *av){
     ac = 0;
     av = NULL;
-    collcommon_doread((t_collcommon *)z, fn, ((t_coll *)z)->x_canvas, 0);
+    t_collcommon *cc = (t_collcommon *)z;
+    freebytes(collcommon_doread(cc, fn, cc->c_refs ? cc->c_refs->x_canvas : 0, 0), sizeof(t_msg));
 }
 
 static void collcommon_tobinbuf(t_collcommon *cc, t_binbuf *bb){
@@ -814,12 +825,12 @@ static void collcommon_tobinbuf(t_collcommon *cc, t_binbuf *bb){
 
 static t_msg *collcommon_dowrite(t_collcommon *cc, t_symbol *fn, t_canvas *cv, int threaded){
     t_binbuf *bb;
+    if(!fn && !(fn = cc->c_filename))  /* !fn: 'writeagain' */
+		return(0);
 	t_msg *m = (t_msg *)(getbytes(sizeof(*m)));
 	m->m_flag = 0;
 	m->m_line = 0;
     char buf[MAXPDSTRING];
-    if(!fn && !(fn = cc->c_filename))  /* !fn: 'writeagain' */
-		return(0);
     if(cv || (cv = cc->c_lastcanvas))  /* !cv: 'write' w/o arg, 'writeagain' */
         canvas_makefilename(cv, fn->s_name, buf, MAXPDSTRING);
     else{
@@ -843,7 +854,7 @@ static t_msg *collcommon_dowrite(t_collcommon *cc, t_symbol *fn, t_canvas *cv, i
 
 static void collcommon_writehook(t_pd *z, t_symbol *fn, int ac, t_atom *av){
     ac = 0, av = NULL;
-    collcommon_dowrite((t_collcommon *)z, fn, 0, 0);
+    freebytes(collcommon_dowrite((t_collcommon *)z, fn, 0, 0), sizeof(t_msg));
 }
 
 static void coll_embedhook(t_pd *z, t_binbuf *bb, t_symbol *bindsym){
@@ -937,16 +948,27 @@ static void *collcommon_new(void){
     return (x->x_common);
 }*/
 
+static void collcommon_destroy(t_collcommon *cc){
+    file_free(cc->c_filehandle);
+    collcommon_free(cc);
+    pd_free(&cc->c_pd);
+}
+
+static void collcommon_release(t_collcommon *cc){ // ends an output's hold: frees cc if its last user left meanwhile
+    if(!--cc->c_busy && !cc->c_refs)
+        collcommon_destroy(cc);
+}
+
 static void coll_unbind(t_coll *x){
     /* LATER consider calling coll_checkcommon(x) */
     t_collcommon *cc = x->x_common;
     t_coll *prev, *next;
     if((prev = cc->c_refs) == x){
         if(!(cc->c_refs = x->x_next)){
-            file_free(cc->c_filehandle);
-            collcommon_free(cc);
             if(x->x_name) pd_unbind(&cc->c_pd, x->x_name);
-                pd_free(&cc->c_pd);
+            if(!cc->c_busy)
+                collcommon_destroy(cc);
+            cc = 0;
         }
     }
     else if(prev){
@@ -957,6 +979,11 @@ static void coll_unbind(t_coll *x){
             }
 	    prev = next;
         }
+    }
+    if(cc && cc->c_refs){ // x's canvas may be going away
+        if(cc->c_lastcanvas == x->x_canvas)
+            cc->c_lastcanvas = cc->c_refs->x_canvas;
+        file_setcanvas(cc->c_filehandle, cc->c_refs->x_canvas);
     }
     x->x_common = 0;
     x->x_name = 0;
@@ -993,6 +1020,7 @@ static void coll_bind(t_coll *x, t_symbol *name){
                     x->x_initread = 1;
                     clock_delay(x->x_clock, 0);
                 };
+                freebytes(msg, sizeof(*msg));
             };
         }
         else{
@@ -1019,7 +1047,7 @@ static void coll_bind(t_coll *x, t_symbol *name){
 
 static int coll_rebind(t_coll *x, t_symbol *name){
     t_collcommon *cc;
-    if(name && name != &s_ && (cc = (t_collcommon *)pd_findbyclass(name, collcommon_class))){
+    if(name && name != &s_ && (cc = (t_collcommon *)pd_findbyclass(name, collcommon_class)) && cc != x->x_common){
         coll_unbind(x);
         x->x_common = cc;
         x->x_name = name;
@@ -1033,10 +1061,14 @@ static int coll_rebind(t_coll *x, t_symbol *name){
 
 static void coll_dooutput(t_coll *x, int ac, t_atom *av){
     if(ac > 1){
+        t_atom *copy = (t_atom *)getbytes(ac * sizeof(*av)); // a receiver can store to this element and free its data
+        memcpy(copy, av, ac * sizeof(*av));
+        av = copy;
         if(av->a_type == A_FLOAT)
             outlet_list(((t_object *)x)->ob_outlet, &s_list, ac, av);
         else if(av->a_type == A_SYMBOL)
             outlet_anything(((t_object *)x)->ob_outlet, av->a_w.w_symbol, ac-1, av+1);
+        freebytes(av, ac * sizeof(*av));
     }
     else if(ac){
         if(av->a_type == A_FLOAT)
@@ -1047,17 +1079,12 @@ static void coll_dooutput(t_coll *x, int ac, t_atom *av){
 }
 
 static void coll_keyoutput(t_coll *x, t_collelem *ep){
-    t_collcommon *cc = x->x_common;
-    if(!cc->c_entered++) cc->c_selfmodified = 0;
-        cc->c_volatile = 0;
     if(ep->e_hasnumkey)
         outlet_float(x->x_keyout, ep->e_numkey);
     else if(ep->e_symkey)
         outlet_symbol(x->x_keyout, ep->e_symkey);
     else
         outlet_float(x->x_keyout, 0);
-    if(cc->c_volatile) cc->c_selfmodified = 1;
-        cc->c_entered--;
 }
 
 static t_collelem *coll_findkey(t_coll *x, t_atom *key, t_symbol *mess){
@@ -1111,7 +1138,7 @@ static void coll_do_update(t_coll *x){
         t_binbuf *bb = binbuf_new();
         int natoms, newline;
         t_atom *ap;
-        char buf[MAXPDSTRING];
+        char buf[MAXPDSTRING + 2]; // a space before the atom, and atom_string() can write one past its size
         collcommon_tobinbuf(cc, bb);
         natoms = binbuf_getnatom(bb);
         ap = binbuf_getvec(bb);
@@ -1152,7 +1179,7 @@ static void coll_do_open(t_coll *x){
     else
 #endif
     {
-        char buf[MAXPDSTRING];
+        char buf[MAXPDSTRING + 2]; // a space before the atom, and atom_string() can write one past its size
         char *name = (char *)(x->x_name ? x->x_name->s_name : "Untitled");
         editor_open(cc->c_filehandle, name, "coll");
         t_binbuf *bb = binbuf_new();
@@ -1181,7 +1208,7 @@ static void coll_do_open(t_coll *x){
 }
 
 static void coll_is_opened(t_coll *x, t_floatarg f, t_floatarg open){
-    x->x_is_opened = (int)f;
+    x->x_is_opened = (f != 0);
     open ? coll_do_open(x) : coll_do_update(x);
 }
 
@@ -1262,7 +1289,10 @@ static void coll_insert2(t_coll *x, t_symbol *s, int ac, t_atom *av){
     int numkey;
     if(ac >= 2 && av->a_type == A_FLOAT){
         // get the int from the first elt if exists and store in numkey
-        coll_checkint((t_pd *) x, av->a_w.w_float, &numkey, 0);
+        if(!coll_checkint((t_pd *) x, av->a_w.w_float, &numkey, 0) && !coll_inrange(av->a_w.w_float)){
+            pd_error(x, "[coll]: key out of range for message '%s'", s->s_name);
+            return;
+        }
         // retrieve elem with numkey if it exists
         ep = collcommon_numkey(cc, numkey);
         if(ep){
@@ -1296,7 +1326,10 @@ static void coll_insert(t_coll *x, t_symbol *s, int ac, t_atom *av){
     int numkey;
     if(ac >= 2 && av->a_type == A_FLOAT){
         // get the int from the first elt if exists and store in numkey
-        coll_checkint((t_pd *) x, av->a_w.w_float, &numkey, 0);
+        if(!coll_checkint((t_pd *) x, av->a_w.w_float, &numkey, 0) && !coll_inrange(av->a_w.w_float)){
+            pd_error(x, "[coll]: key out of range for message '%s'", s->s_name);
+            return;
+        }
         // retrieve elem with numkey if it exists
         ep = collcommon_numkey(cc, numkey);
         if(ep){
@@ -1453,9 +1486,12 @@ static void coll_sub(t_coll *x, t_symbol *s, int ac, t_atom *av){
                 av += 2;
             }
             if(s == gensym("sub")){
+                unsigned int relinks = cc->c_relinks;
+                cc->c_busy++;
 				coll_keyoutput(x, ep);
-				if(!cc->c_selfmodified || (ep = coll_findkey(x, key, 0)))
+				if(cc->c_relinks == relinks || (ep = coll_findkey(x, key, 0)))
 					coll_dooutput(x, ep->e_size, ep->e_data);
+                collcommon_release(cc);
             }
         }
         coll_update(x);
@@ -1514,11 +1550,11 @@ static void coll_next(t_coll *x){
     else if(!cc->c_head && !(cc->c_head = cc->c_first))
 		return;
     cc->c_headstate = COLL_HEADNEXT;
+    cc->c_busy++;
     coll_keyoutput(x, cc->c_head);
     if(cc->c_head)
         coll_dooutput(x, cc->c_head->e_size, cc->c_head->e_data);
-    else if(!cc->c_selfmodified)
-		bug("coll_next");  /* LATER rethink */
+    collcommon_release(cc);
 }
 
 static void coll_prev(t_coll *x){
@@ -1532,11 +1568,11 @@ static void coll_prev(t_coll *x){
     else if(!cc->c_head && !(cc->c_head = cc->c_first))
 		return;
     cc->c_headstate = COLL_HEADPREV;
+    cc->c_busy++;
     coll_keyoutput(x, cc->c_head);
     if(cc->c_head)
 		coll_dooutput(x, cc->c_head->e_size, cc->c_head->e_data);
-    else if(!cc->c_selfmodified)
-		bug("coll_prev");  /* LATER rethink */
+    collcommon_release(cc);
 }
 
 static void coll_start(t_coll *x){
@@ -1569,9 +1605,12 @@ static void coll_float(t_coll *x, t_float f){
     t_collelem *ep;
     int numkey;
     if(coll_checkint((t_pd *)x, f, &numkey, &s_float) && (ep = collcommon_numkey(cc, numkey))){
+        unsigned int relinks = cc->c_relinks;
+        cc->c_busy++;
         coll_keyoutput(x, ep);
-        if(!cc->c_selfmodified || (ep = collcommon_numkey(cc, numkey)))
+        if(cc->c_relinks == relinks || (ep = collcommon_numkey(cc, numkey)))
             coll_dooutput(x, ep->e_size, ep->e_data);
+        collcommon_release(cc);
     }
 }
 
@@ -1579,9 +1618,12 @@ static void coll_symbol(t_coll *x, t_symbol *s){
     t_collcommon *cc = x->x_common;
     t_collelem *ep;
     if((ep = collcommon_symkey(cc, s))){
+        unsigned int relinks = cc->c_relinks;
+        cc->c_busy++;
         coll_keyoutput(x, ep);
-        if(!cc->c_selfmodified || (ep = collcommon_symkey(cc, s)))
+        if(cc->c_relinks == relinks || (ep = collcommon_symkey(cc, s)))
             coll_dooutput(x, ep->e_size, ep->e_data);
+        collcommon_release(cc);
     }
 }
 
@@ -1613,7 +1655,7 @@ static void coll_nth(t_coll *x, t_symbol *s, int ac, t_atom *av){
         int ndx;
         t_collelem *ep;
         if(coll_checkint((t_pd *)x, av[1].a_w.w_float, &ndx, s) &&
-        (ep = coll_findkey(x, av, s)) &&ep->e_size >= ndx){
+        (ep = coll_findkey(x, av, s)) && ndx >= 1 && ep->e_size >= ndx){
             t_atom *ap = ep->e_data + --ndx;
             if(ap->a_type == A_FLOAT)
 				outlet_float(((t_object *)x)->ob_outlet, ap->a_w.w_float);
@@ -1724,6 +1766,7 @@ static void coll_read(t_coll *x, t_symbol *s){
                     x->x_filebang = 1;
                     clock_delay(x->x_clock, 0);
                 };
+                freebytes(msg, sizeof(*msg));
 			}
             coll_update(x);
 		}
@@ -1745,7 +1788,7 @@ static void coll_write(t_coll *x, t_symbol *s){
                 //collcommon_dowrite(cc, s, x->x_canvas, 0);
             }
             else
-                collcommon_dowrite(cc, s, x->x_canvas, 0);
+                freebytes(collcommon_dowrite(cc, s, x->x_canvas, 0), sizeof(t_msg));
 		}
 		else
             panel_save(cc->c_filehandle, 0, 0);  /* CHECKED no default name */
@@ -1768,6 +1811,7 @@ static void coll_readagain(t_coll *x){
                 x->x_filebang = 1;
                 clock_delay(x->x_clock, 0);
             };
+            freebytes(msg, sizeof(*msg));
         }
         coll_update(x);
     }
@@ -1786,7 +1830,7 @@ static void coll_writeagain(t_coll *x){
             //collcommon_dowrite(cc, 0, 0, 0);
         }
         else
-            collcommon_dowrite(cc, 0, 0, 0);
+            freebytes(collcommon_dowrite(cc, 0, 0, 0), sizeof(t_msg));
     }
     else
 		panel_save(cc->c_filehandle, 0, 0);  /* CHECKED no default name */
@@ -1813,13 +1857,22 @@ static void coll_filetype(t_coll *x, t_symbol *s, int argc, t_atom * argv){
 static void coll_dump(t_coll *x){
     t_collcommon *cc = x->x_common;
     t_collelem *ep;
+    cc->c_busy++;
     for(ep = cc->c_first; ep; ep = ep->e_next){
+        unsigned int relinks = cc->c_relinks;
 		coll_keyoutput(x, ep);
-		if(cc->c_selfmodified)
+		if(cc->c_relinks != relinks)
 			break;
 		coll_dooutput(x, ep->e_size, ep->e_data);
-		/* FIXME dooutput() may invalidate ep as well as keyoutput()... */
+        if(cc->c_relinks != relinks){ // go on only while ep is listed: else it may be freed
+            t_collelem *p = cc->c_first;
+            while(p && p != ep)
+                p = p->e_next;
+            if(!p)
+                break;
+        }
     }
+    collcommon_release(cc);
     outlet_bang(x->x_dumpbangout);
 }
 
@@ -1967,19 +2020,7 @@ static void coll_free(t_coll *x){
 
 static void *coll_new(t_symbol *s, int argc, t_atom *argv){
     s = NULL;
-    t_coll *x = (t_coll *)pd_new(coll_class);
     t_symbol *file = NULL;
-    x->x_fileext = &s_;
-    x->x_canvas = canvas_getcurrent();
-    char buf[MAXPDSTRING];
-    buf[MAXPDSTRING-1] = 0;
-    sprintf(buf, "#%lx", (long)x);
-    pd_bind(&x->x_ob.ob_pd, x->x_bindsym = gensym(buf));
-    outlet_new((t_object *)x, &s_);
-    x->x_keyout = outlet_new((t_object *)x, &s_);
-    x->x_filebangout = outlet_new((t_object *)x, &s_bang);
-    x->x_dumpbangout = outlet_new((t_object *)x, &s_bang);
-    x->x_filehandle = file_new((t_pd *)x, coll_embedhook, 0, 0, 0);
     int no_search = 0;
     int embed = COLLEMBED;
     int threaded = COLLTHREAD;
@@ -2023,6 +2064,18 @@ static void *coll_new(t_symbol *s, int argc, t_atom *argv){
         else
             goto errstate;
     };
+    t_coll *x = (t_coll *)pd_new(coll_class);
+    x->x_fileext = &s_;
+    x->x_canvas = canvas_getcurrent();
+    char buf[MAXPDSTRING];
+    buf[MAXPDSTRING-1] = 0;
+    sprintf(buf, "#%lx", (long)x);
+    pd_bind(&x->x_ob.ob_pd, x->x_bindsym = gensym(buf));
+    outlet_new((t_object *)x, &s_);
+    x->x_keyout = outlet_new((t_object *)x, &s_);
+    x->x_filebangout = outlet_new((t_object *)x, &s_bang);
+    x->x_dumpbangout = outlet_new((t_object *)x, &s_bang);
+    x->x_filehandle = file_new((t_pd *)x, coll_embedhook, 0, 0, 0);
     x->x_is_opened = 0;
     x->x_threaded = 0; //changed from -1 which broke on windows
     x->x_nosearch = no_search;
@@ -2041,7 +2094,7 @@ static void *coll_new(t_symbol *s, int argc, t_atom *argv){
 //    coll_flags(x, (int)embed, 0);
     return(x);
 	errstate:
-		pd_error(x, "[coll]: improper args");
+		pd_error(NULL, "[coll]: improper args");
 		return NULL;
 }
 
