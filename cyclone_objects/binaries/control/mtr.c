@@ -246,10 +246,10 @@ endoftrack:
      double target;
      if(tp->tr_mode != MTR_PLAYMODE)  // step-mode loop: position = last event
          mtrack_setbase(tp, tp->tr_playtime, clock_getlogicaltime());
-     if(tp->tr_length > 0. && tp->tr_playtime < tp->tr_length)
-         target = tp->tr_length;  // tail wait is a target on the same timeline
+     if(tp->tr_length > 0.)  // tail wait is a target on the same timeline; a track whose last
+         target = tp->tr_playtime > tp->tr_length ? tp->tr_playtime : tp->tr_length;  // event is at/after length restarts with NO extra gap
      else
-         target = mtrack_pos(tp) + 1. / mtrack_scale(tp);  // 1 ms real
+         target = mtrack_pos(tp) + 1. / mtrack_scale(tp);  // no length: 1 ms real, as originally
      tp->tr_ixnext = 0;
      tp->tr_playtime = 0.;
      tp->tr_mode = MTR_PLAYMODE;
