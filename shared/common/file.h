@@ -51,6 +51,7 @@ t_symbol *panel_getopendir(t_file *f);
 void panel_save(t_file *f, t_symbol *inidir, t_symbol *inifile);
 void panel_setsavedir(t_file *f, t_symbol *dir);
 t_symbol *panel_getsavedir(t_file *f);
+void file_setcanvas(t_file *f, t_canvas *cv);
 int file_ismapped(t_file *f);
 int file_isloading(t_file *f);
 int file_ispasting(t_file *f);

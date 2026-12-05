@@ -788,7 +788,8 @@ static t_msg *collcommon_doread(t_collcommon *cc, t_symbol *fn, t_canvas *cv, in
 static void collcommon_readhook(t_pd *z, t_symbol *fn, int ac, t_atom *av){
     ac = 0;
     av = NULL;
-    collcommon_doread((t_collcommon *)z, fn, ((t_coll *)z)->x_canvas, 0);
+    t_collcommon *cc = (t_collcommon *)z;
+    collcommon_doread(cc, fn, cc->c_refs ? cc->c_refs->x_canvas : 0, 0);
 }
 
 static void collcommon_tobinbuf(t_collcommon *cc, t_binbuf *bb){
@@ -947,6 +948,7 @@ static void coll_unbind(t_coll *x){
             collcommon_free(cc);
             if(x->x_name) pd_unbind(&cc->c_pd, x->x_name);
                 pd_free(&cc->c_pd);
+            cc = 0;
         }
     }
     else if(prev){
@@ -957,6 +959,11 @@ static void coll_unbind(t_coll *x){
             }
 	    prev = next;
         }
+    }
+    if(cc && cc->c_refs){ // x's canvas may be going away
+        if(cc->c_lastcanvas == x->x_canvas)
+            cc->c_lastcanvas = cc->c_refs->x_canvas;
+        file_setcanvas(cc->c_filehandle, cc->c_refs->x_canvas);
     }
     x->x_common = 0;
     x->x_name = 0;
