@@ -1166,25 +1166,23 @@ static void mtr_doread(t_mtr *x, t_mtrack *target, t_symbol *fname){
             }
             }
         }
-        else if (!strncmp(line, "track ", 6))
-        {
+        else if (!strncmp(line, "track ", 6)){
             int id = strtol(line + 6, 0, 10);
             startpost("[mtr]: Track %d ", id);
-            if (id < 1 || id > x->x_ntracks)
-            post("no such track");  /* LATER rethink */
-            else if (target)
-            {
-            if (id == target->tr_id)
-                tp = target;
-            post("skipped");  /* LATER rethink */
+            if(id < 1 || id > x->x_ntracks)
+                post("no such track");  /* LATER rethink */
+            else if (target){
+                if(id == target->tr_id)
+                    tp = target;
+                post("skipped");  /* LATER rethink */
+                }
+                else
+                    tp = x->x_tracks[id - 1];
+                if(tp){
+                    binbuf_clear(tp->tr_binbuf);
+                }
+                endpost();
             }
-            else tp = x->x_tracks[id - 1];
-            if (tp)
-            {
-            binbuf_clear(tp->tr_binbuf);
-            }
-//            post("\n");  /* LATER rethink */
-        }
         }
     }
     fclose(fp);
