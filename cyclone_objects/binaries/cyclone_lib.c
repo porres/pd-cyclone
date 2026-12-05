@@ -687,11 +687,15 @@ static void cyclone_version(t_cyclone *x){
     t_atom at[ARG_COUNT];
 #ifdef PD_FLAVOR
     SETSYMBOL(at, gensym(PD_FLAVOR));
-#ifdef PD_L2ORK_VERSION
-    SETSYMBOL(at+1, gensym(PD_L2ORK_VERSION));
-#elif defined(PD_PLUGDATA_VERSION)
+#ifdef PD_PLUGDATA_VERSION
     SETSYMBOL(at+1, gensym(PD_PLUGDATA_VERSION));
+    outlet_list(x->x_out3,  &s_list, 2, at);
+#else
+    outlet_symbol(x->x_out3, gensym(PD_FLAVOR));
 #endif
+#elif defined(PDL2ORK)
+    SETSYMBOL(at, gensym("Pd-L2Ork"));
+    SETSYMBOL(at+1, gensym(PD_L2ORK_VERSION));
     outlet_list(x->x_out3,  &s_list, 2, at);
 #else
     outlet_symbol(x->x_out3, gensym("Pd-Vanilla"));
