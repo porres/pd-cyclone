@@ -122,7 +122,7 @@
 #X connect 40 0 16 0;
 #X connect 41 0 15 0;
 #X restore 470 157 pd examples;
-#N canvas 699 55 430 525 built-in 0;
+#N canvas 699 55 430 617 built-in 0;
 #X obj 75 170 nbx 5 14 -1e+37 1e+37 0 0 empty empty empty 0 -8 0 10 #dcdcdc #000000 #000000 0 256;
 #X floatatom 307 256 5 0 0 0 - - - 0;
 #X obj 238 258 nbx 5 14 -1e+37 1e+37 0 0 empty empty empty 0 -8 0 10 #dcdcdc #000000 #000000 0 256;
@@ -148,6 +148,9 @@
 #X text 78 239 The above behaves as the example to the right =>, f 24;
 #X text 30 314 And now let's check how it is the same with a built-in receive name in the number box., f 62;
 #X text 39 473 This works for all GUI objects in Pd Vanilla and can work even with GUI externals that have built-in receive names.;
+#X text 42 518 Note that we need objects with output \, so atom boxes with send names (and without outlets) don't work!;
+#X floatatom 108 562 5 0 0 0 - atombox nope 0;
+#X text 150 563 doesn't work \, don't even try...;
 #X connect 0 0 9 0;
 #X connect 2 0 5 0;
 #X connect 3 0 2 0;
