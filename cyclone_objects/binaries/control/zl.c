@@ -23,7 +23,8 @@ typedef void (*t_zlanyargfn)(struct _zl *, t_symbol *, int, t_atom *);
 typedef int (*t_zlnatomsfn)(struct _zl *);
 typedef void (*t_zldoitfn)(struct _zl *, int, t_atom *, int);
 
-static t_symbol      *zl_modesym[ZL_N_MODES];
+// Names, not symbols: each Pd instance has its own symbol table
+static const char    *zl_modename[ZL_N_MODES];
 static int            zl_modeflags[ZL_N_MODES];
 static t_zlintargfn   zl_intargfn[ZL_N_MODES];
 static t_zlanyargfn   zl_anyargfn[ZL_N_MODES];
@@ -53,6 +54,10 @@ typedef struct _zl{
     int				  x_counter; /* generic counter */
     t_outlet         *x_out2;
 } t_zl;
+
+static int zl_ismode(t_zl *x, const char *name){
+    return !strcmp(zl_modename[x->x_mode], name);
+}
 
 typedef struct _zlproxy{
     t_object  p_ob;
@@ -1471,8 +1476,7 @@ static int zl_modeargfn(t_zl *x){
 static void zl_setmodearg(t_zl *x, t_symbol *s, int ac, t_atom *av){
     if(zl_intargfn[x->x_mode]){
         int i;
-        if(zl_modesym[x->x_mode] == gensym("group")
-        || zl_modesym[x->x_mode] == gensym("stream")){
+        if(zl_ismode(x, "group") || zl_ismode(x, "stream")){
             if(ac >= 1 && av->a_type == A_FLOAT){
                 int f = (int)av->a_w.w_float;
                 if (f > x->x_outbuf1.d_max)
@@ -1555,9 +1559,7 @@ static void zl_mode(t_zl *x, t_symbol *s, int ac, t_atom *av){
         t_symbol *modesym = av->a_w.w_symbol;
         int i;
         for(i = 0; i < ZL_N_MODES; i++){
-            // Because the gensym() happens before object creation,
-            // we can't compare the symbols if we want it to work in multi-instance pd
-            if(strcmp(modesym->s_name, zl_modesym[i]->s_name) == 0){
+            if(strcmp(modesym->s_name, zl_modename[i]) == 0){
             x->x_mode = i;
             zl_setmodearg(x, 0, ac - 1, av + 1);
             break;
@@ -1572,7 +1574,7 @@ static void zl_zlmaxsize(t_zl *x, t_floatarg f){
     zldata_realloc(&x->x_inbuf2,sz);
     zldata_realloc(&x->x_outbuf1,sz);
     zldata_realloc(&x->x_outbuf2,sz);
-    if(zl_modesym[x->x_mode] == gensym("group") || zl_modesym[x->x_mode] == gensym("stream"))
+    if(zl_ismode(x, "group") || zl_ismode(x, "stream"))
     	zl_sizecheck(x, sz);
 }
 
@@ -1585,11 +1587,11 @@ static void zl_zlclear(t_zl *x){
     zldata_reset(&x->x_inbuf2, sz2);
     zldata_reset(&x->x_outbuf1, sz3);
     zldata_reset(&x->x_outbuf2, sz4);
-    if(zl_modesym[x->x_mode] == gensym("stream")){
+    if(zl_ismode(x, "stream")){
     	x->x_counter = 0;
     	outlet_float(x->x_out2, 0);
     }
-    else if(zl_modesym[x->x_mode] == gensym("queue"))
+    else if(zl_ismode(x, "queue"))
         x->x_counter = 0;
 }
 
@@ -1656,10 +1658,9 @@ static void *zl_new(t_symbol *s, int argc, t_atom *argv){
     inlet_new((t_object *)x, (t_pd *)y, 0, 0);
     outlet_new((t_object *)x, &s_anything);
     x->x_out2 = outlet_new((t_object *)x, &s_anything);
-    if(zl_modesym[x->x_mode] == gensym("group") ||
-    zl_modesym[x->x_mode] == gensym("stream"))
+    if(zl_ismode(x, "group") || zl_ismode(x, "stream"))
     	zl_sizecheck(x, sz);
-    if(zl_modesym[x->x_mode] == gensym("scramble"))
+    if(zl_ismode(x, "scramble"))
     	srand((unsigned int)clock_getlogicaltime());
     return(x);
 errstate:
@@ -1669,7 +1670,7 @@ errstate:
 
 static void zl_setupmode(char *id, int flags,
     	t_zlintargfn ifn, t_zlanyargfn afn, t_zlnatomsfn nfn, t_zldoitfn dfn, int i){
-    zl_modesym[i] = gensym(id);
+    zl_modename[i] = id;
     zl_modeflags[i] = flags;
     zl_intargfn[i] = ifn;
     zl_anyargfn[i] = afn;
