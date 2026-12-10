@@ -1363,11 +1363,13 @@ static void mtr_write(t_mtr *x, t_symbol *s){
 }
 
 static void mtr_free(t_mtr *x){
+    file_free(x->x_filehandle);
     if(x->x_tracks){
         int ntracks = x->x_ntracks;
         t_mtrack **tpp = x->x_tracks;
         while(ntracks--){
             t_mtrack *tp = *tpp++;
+            file_free(tp->tr_filehandle);
             if(tp->tr_binbuf)
                 binbuf_free(tp->tr_binbuf);
             if(tp->tr_clock)
