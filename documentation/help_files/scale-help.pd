@@ -80,8 +80,8 @@
 #X text 15 18 Fifth argument or sixth inlet specifies the exponential factor. In modern mode (default) \, exponential values must be greater than 0 \, where 1 also gives you linear scaling (no exponential). It's like raising to the power of the given exponential \, try it below (with values from 0.1 to 10).;
 #X obj 177 246 cyclone/scale 0 127 0 1 1;
 #N canvas 464 225 832 554 backwards 0;
-#X obj 106 398 scale @classic 1;
-#X obj 106 370 scale @classic 0;
+#X obj 106 398 cyclone/scale @classic 1;
+#X obj 106 370 cyclone/scale @classic 0;
 #X obj 550 257 t f f;
 #X obj 451 196 trigger bang float;
 #X obj 454 148 hsl 128 15 1 1.2 0 0 empty empty empty -2 -8 0 10 #dcdcdc #000000 #000000 0 1;
