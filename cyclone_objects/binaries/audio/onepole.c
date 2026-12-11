@@ -32,9 +32,10 @@ typedef struct _onepole
 
 static t_class *onepole_class;
 
-static t_symbol *ps_hz;
-static t_symbol *ps_linear;
-static t_symbol *ps_radians;
+// symbols belong to a Pd instance
+#define ps_hz gensym("hz")
+#define ps_linear gensym("linear")
+#define ps_radians gensym("radians")
 
 static void onepole_clear(t_onepole *x)
 {
@@ -149,9 +150,6 @@ static void *onepole_new(t_symbol *s, int ac, t_atom *av)
 // anything for hz?
 CYCLONE_OBJ_API void onepole_tilde_setup(void)
 {
-    ps_hz = gensym("hz");
-    ps_linear = gensym("linear");
-    ps_radians = gensym("radians");
     onepole_class = class_new(gensym("onepole~"), (t_newmethod)onepole_new, 0,
         sizeof(t_onepole), 0, A_GIMME, 0);
     class_addmethod(onepole_class, nullfn, gensym("signal"), 0);

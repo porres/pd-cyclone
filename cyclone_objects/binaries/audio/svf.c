@@ -42,9 +42,10 @@ typedef struct _svf
 
 static t_class *svf_class;
 
-static t_symbol *ps_hz;
-static t_symbol *ps_linear;
-static t_symbol *ps_radians;
+// symbols belong to a Pd instance
+#define ps_hz gensym("hz")
+#define ps_linear gensym("linear")
+#define ps_radians gensym("radians")
 
 static void svf_clear(t_svf *x)
 {
@@ -177,9 +178,6 @@ static void *svf_new(t_symbol *s, int ac, t_atom *av)
 
 CYCLONE_OBJ_API void svf_tilde_setup(void)
 {
-    ps_hz = gensym("hz");
-    ps_linear = gensym("linear");
-    ps_radians = gensym("radians");
     svf_class = class_new(gensym("svf~"),
 			  (t_newmethod)svf_new, 0,
 			  sizeof(t_svf), 0, A_GIMME, 0);

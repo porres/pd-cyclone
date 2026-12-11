@@ -33,12 +33,12 @@ static void hammergui_poll_tick(t_hammergui *sink);
 #endif
 
 static t_class *hammergui_class = 0;
-static t_hammergui *hammergui_sink = 0;
-static t_symbol *ps_hashhammergui;
-static t_symbol *ps__hammergui;
-static t_symbol *ps__up;
-static t_symbol *ps__focus;
-static t_symbol *ps__vised;
+#define ps_hashhammergui gensym("#hammergui")
+#define ps__hammergui gensym("_hammergui")
+#define ps__up gensym("_up")
+#define ps__focus gensym("_focus")
+#define ps__vised gensym("_vised")
+#define hammergui_sink ((t_hammergui *)pd_findbyclass(ps_hashhammergui, hammergui_class))
 
 static void hammergui_anything(t_hammergui *snk, t_symbol *s, int ac, t_atom *av){
     // Dummy method to filter gui messages to keep Pd happy in `gray periods'
@@ -215,11 +215,6 @@ static void hammergui__revised(t_hammergui *snk){
 }
 
 static int hammergui_setup(void){
-    ps_hashhammergui = gensym("#hammergui");
-    ps__hammergui = gensym("_hammergui");
-    ps__up = gensym("_up");
-    ps__focus = gensym("_focus");
-    ps__vised = gensym("_vised");
     if(ps_hashhammergui->s_thing){
         char *cname = class_getname(*ps_hashhammergui->s_thing);
 #ifdef HAMMERGUI_DEBUG
@@ -359,12 +354,10 @@ static int hammergui_setup(void){
 
 static int hammergui_validate(int dosetup){
     if (dosetup && !hammergui_sink && (hammergui_class || hammergui_setup())){
-        if(ps_hashhammergui->s_thing)
-            hammergui_sink = (t_hammergui *)ps_hashhammergui->s_thing;
-        else{
-            hammergui_sink = (t_hammergui *)pd_new(hammergui_class);
-            hammergui_sink->g_psgui = ps_hashhammergui;
-            pd_bind((t_pd *)hammergui_sink, ps_hashhammergui); // never unbound
+        if(!ps_hashhammergui->s_thing){
+            t_hammergui *snk = (t_hammergui *)pd_new(hammergui_class);
+            snk->g_psgui = ps_hashhammergui;
+            pd_bind((t_pd *)snk, ps_hashhammergui); // never unbound
         }
     }
     if(hammergui_class && hammergui_sink)
