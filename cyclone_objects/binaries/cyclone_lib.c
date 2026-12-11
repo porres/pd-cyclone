@@ -636,7 +636,7 @@ static int printed;
 
 static int min_major = 0;
 static int min_minor = 57;
-static int min_bugfix = 0;
+static int min_bugfix = 1;
 
 static int cyclone_major = 0;
 static int cyclone_minor = 9;
@@ -647,7 +647,7 @@ void print_cyclone(t_cyclone *x){
     sys_getversion(&major, &minor, &bugfix);
     post("");
     post("--------------------------------------------------------------------");
-    post(":: Cyclone %d.%d-%d; Released October 1st 2026", cyclone_major, cyclone_minor, cyclone_bugfix);
+    post(":: Cyclone %d.%d-%d; Released December 15th 2026", cyclone_major, cyclone_minor, cyclone_bugfix);
     post(":: License: BSD-3-Clause (aka Revised BSD License)");
     post(":: Copyright © 2003-2026 - Krzysztof Czaja, Hans-Christoph Steiner,");
     post(":: Fred Jan Kraan, Alexandre Porres, Derek Kwan, Matt Barber\n:: and others.");
