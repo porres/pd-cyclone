@@ -11,7 +11,7 @@ cyclone 0.9-6 (needs at least Pd Vanilla 0.57-0):
 - Deprecated and removed the [>~], [>=~], [<~], [<=~], [==~] and [!=~] objects as they were added to Vanilla.
 
 --------------------------------------------------
-cyclone 0.9-6 (needs at least Pd Vanilla 0.57-0):
+cyclone 0.9-6 (needs at least Pd Vanilla 0.57-1):
 --------------------------------------------------
 
 - Deprecated >~, >=~, <~, <=~, ==~ and !=~ objects, because these were added to Vanilla in version 0.57.
