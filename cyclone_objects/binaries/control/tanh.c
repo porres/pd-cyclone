@@ -3,7 +3,7 @@
  * WARRANTIES, see the file, "LICENSE.txt," in this distribution.  */
 
 #include <m_pd.h>
-#include <else_alloca.h>
+#include <cyclone_alloca.h>
 #include <math.h>
 #include <stdlib.h>
 #include <common/api.h>
