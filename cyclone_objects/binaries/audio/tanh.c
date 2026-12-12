@@ -28,7 +28,7 @@ static void tanh_dsp(t_tanh *x, t_signal **sp){
         sp[0]->s_vec, sp[1]->s_vec);
 }
 
-void *tanh_new(void){
+static void *tanh_new(void){
     t_tanh *x = (t_tanh *)pd_new(tanh_class);
     outlet_new(&x->x_obj, &s_signal);
     return(void *)x;

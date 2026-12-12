@@ -353,7 +353,7 @@ struct _file{
 
 static t_class *file_class = 0;
 static t_file *file_proxies;
-static t_symbol *ps__C;
+#define ps__C gensym("#C")
 
 static t_file *file_getproxy(t_pd *master){
     t_file *f;
@@ -975,7 +975,6 @@ void file_setup(t_class *c, int embeddable){
         class_addmethod(c, (t_method)embed_restore, gensym("restore"), 0);
     }
     if(!file_class){
-        ps__C = gensym("#C");
         file_class = class_new(gensym("_file"), 0, 0,sizeof(t_file), CLASS_PD | CLASS_NOINLET, 0);
         class_addsymbol(file_class, panel_symbol);
         class_addmethod(file_class, (t_method)panel_path,gensym("path"), A_SYMBOL, A_DEFSYM, 0);
